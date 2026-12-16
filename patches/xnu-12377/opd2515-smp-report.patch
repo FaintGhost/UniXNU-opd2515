@@ -1,0 +1,43 @@
+--- a/osfmk/arm64/machine_routines.c
++++ b/osfmk/arm64/machine_routines.c
+@@ -3406,3 +3406,27 @@
+ 	return false;
+ }
+ #endif /* DEVELOPMENT || DEBUG || CONFIG_DTRACE || CONFIG_CSR_FROM_DT */
++
++void opd2515_report_smp_status(void);
++void
++opd2515_report_smp_status(void)
++{
++	unsigned online = 0;
++	for (unsigned i = 0; i < topology_info.num_cpus; i++) {
++		cpu_data_t *cdp = cpu_datap(i);
++		if (cdp != NULL && cdp->cpu_running) {
++			online++;
++		}
++	}
++	printf("OPD2515 SMP: topo=%u real=%d online=%u/%u\n",
++	    topology_info.num_cpus, real_ncpus, online, topology_info.num_cpus);
++	for (unsigned i = 0; i < topology_info.num_cpus; i++) {
++		cpu_data_t *cdp = cpu_datap(i);
++		printf("OPD2515 CPU%u: phys=0x%x cl=%u run=%u timer=%llu ipi=%llu irq=%llu\n",
++		    i, topology_info.cpus[i].phys_id, topology_info.cpus[i].cluster_id,
++		    (cdp != NULL && cdp->cpu_running) ? 1U : 0U,
++		    cdp != NULL ? (unsigned long long)cdp->cpu_stat.timer_cnt : 0ULL,
++		    cdp != NULL ? (unsigned long long)cdp->cpu_stat.ipi_cnt : 0ULL,
++		    cdp != NULL ? (unsigned long long)cdp->cpu_stat.irq_ex_cnt : 0ULL);
++	}
++}
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1138,6 +1138,10 @@
+ 	u_int32_t       flags;
+ 	kern_return_t   err;
+ 
++	{
++		extern void opd2515_report_smp_status(void);
++		opd2515_report_smp_status();
++	}
+ 	err = IOFindBSDRoot(rootdevice, sizeof(rootdevice), &rootdev, &flags);
+ 	if (err) {
+ 		printf("setconf: IOFindBSDRoot returned an error (%d);"

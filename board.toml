@@ -84,9 +84,9 @@ volume = "OPD2515"
 size_mib = 208
 loader = "firmware"
 title = "OPPO Pad mini (OPD2515) - iPadOS 27"
-# 6 GiB bring-up DRAM window at 0x980000000..0xB00000000; audited against all 69 fixed
-# reserved-memory nodes in the live OPD2515 FDT (zero overlap).
-dram_size = "0x180000000"
+# 5.5 GiB bring-up DRAM window at 0x980000000..0xAE0000000; stays strictly below
+# Android's qcom_ramoops persistent console region (0xAFFDC0000..0xAFFFFFFFF).
+dram_size = "0x160000000"
 panic_screen = true
 timeout = 5
 kernel_args = ["-v", "serial=3", "debug=0x14e", "smp=1", "armcpu-self-ipi=1", "use_contiguous_hint=0", "kt_fixed_zones=120", "-no_slto_panic", "disable-watchdogd=1"]
@@ -95,7 +95,7 @@ kernel_args = ["-v", "serial=3", "debug=0x14e", "smp=1", "armcpu-self-ipi=1", "u
 # Match iPadOS 27 profile chip_id (iPad17,3 = 33090 -> 0x8142) once Lockdown/MobileGestalt
 # is needed; unique_chip_id must be passed via UNIXNU_UNIQUE_CHIP_ID and never committed.
 chip_id = "8142"
-owned_memory_size = "0x180000000"
+owned_memory_size = "0x160000000"
 packed_data_ramdisk = true
 unique_chip_id = "required"
 

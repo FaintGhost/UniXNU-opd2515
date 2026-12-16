@@ -5,3 +5,5 @@ arch:../../../patches/xnu-12377/darwin26-syscalls.patch
 arch:../../../patches/xnu-12377/darwin26-kpi.patch
 arch:../../../patches/xnu-12377/darwin26-shared-region.patch
 opd2515-framebuffer-console.patch
+opd2515-ramoops-console.patch
+opd2515-smp-report.patch

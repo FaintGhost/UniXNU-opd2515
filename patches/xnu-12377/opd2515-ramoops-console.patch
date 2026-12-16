@@ -1,0 +1,92 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1227,11 +1227,79 @@
+ 	gc_ops.update_color(color, fore);
+ }
+ 
++#if defined(__arm64__)
++extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
++
++#define OPD2515_RAMOOPS_PA   ((vm_offset_t)0xAFFDC0000UL)
++#define OPD2515_RAMOOPS_SIZE ((vm_size_t)0x40000UL)
++#define OPD2515_RAMOOPS_SIG  0x43474244U /* Linux PERSISTENT_RAM_SIG "DBGC" */
++#define OPD2515_RAMOOPS_CAP  ((uint32_t)(OPD2515_RAMOOPS_SIZE - 12U))
++
++struct opd2515_pram_buf {
++	uint32_t sig;
++	uint32_t start;
++	uint32_t size;
++	uint8_t  data[];
++};
++
++static volatile struct opd2515_pram_buf *opd2515_ramoops_buf = NULL;
++static uint32_t opd2515_ramoops_pos = 0;
++static uint32_t opd2515_ramoops_len = 0;
++
++static void
++opd2515_ramoops_init(void)
++{
++	if (opd2515_ramoops_buf != NULL) {
++		return;
++	}
++	vm_offset_t va = ml_io_map_wcomb(OPD2515_RAMOOPS_PA, OPD2515_RAMOOPS_SIZE);
++	if (va == 0) {
++		return;
++	}
++	volatile struct opd2515_pram_buf *buf = (volatile struct opd2515_pram_buf *)va;
++	buf->start = 0;
++	buf->size = 0;
++	buf->sig = OPD2515_RAMOOPS_SIG;
++	__asm__ volatile ("dmb ishst" ::: "memory");
++	opd2515_ramoops_pos = 0;
++	opd2515_ramoops_len = 0;
++	opd2515_ramoops_buf = buf;
++}
++
++static void
++opd2515_ramoops_putc(char c)
++{
++	volatile struct opd2515_pram_buf *buf = opd2515_ramoops_buf;
++	if (buf == NULL) {
++		return;
++	}
++	if ((unsigned char)c < 0x20U && c != '\n' && c != '\r' && c != '\t') {
++		return;
++	}
++	uint32_t pos = opd2515_ramoops_pos;
++	buf->data[pos] = (uint8_t)c;
++	pos++;
++	if (pos >= OPD2515_RAMOOPS_CAP) {
++		pos = 0;
++	}
++	opd2515_ramoops_pos = pos;
++	if (opd2515_ramoops_len < OPD2515_RAMOOPS_CAP) {
++		opd2515_ramoops_len++;
++	}
++	buf->start = pos;
++	buf->size = opd2515_ramoops_len;
++	__asm__ volatile ("dmb ishst" ::: "memory");
++}
++#endif
++
+ void
+ vcputc_options(char c, __unused bool poll)
+ {
+ 	if (gc_initialized && gc_enabled) {
+ 		VCPUTC_LOCK_LOCK();
++#if defined(__arm64__)
++		opd2515_ramoops_putc(c);
++#endif
+ 		if (gc_enabled) {
+ 			gc_hide_cursor(gc_x, gc_y);
+ 			gc_putchar(c);
+@@ -3000,6 +3068,9 @@
+ #if defined(XNU_TARGET_OS_OSX)
+ 		vc_enable_progressmeter( FALSE );
+ #endif
++#if defined(__arm64__)
++		opd2515_ramoops_init();
++#endif
+ 		gc_enable( TRUE );
+ 		break;
+ 
