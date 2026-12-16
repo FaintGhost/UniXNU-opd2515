@@ -30,3 +30,18 @@
         };
     };
 };
+
+// Single-core bring-up overlay:
+// 1) When smp=0, ArmCpu::probe() declines secondary CPU nubs and prelinked
+//    AppleARMCPU (IOProbeScore 100) claims them, consuming ml_processor_register
+//    slots before ArmCpu starts cpu0 (`ArmCpu: CPU 0 registration failed: 5`).
+// 2) Cluster 1 (cpu6/cpu7, MPIDR 0x10000/0x10100) also needs sm8845-mpidr-aff2.patch
+//    so ml_get_cpu_number() preserves MPIDR_AFF2_MASK.
+// Re-enable all secondary CPUs together with `smp=1` and sm8845-mpidr-aff2.patch.
+&cpu1 { status = "disabled"; };
+&cpu2 { status = "disabled"; };
+&cpu3 { status = "disabled"; };
+&cpu4 { status = "disabled"; };
+&cpu5 { status = "disabled"; };
+&cpu6 { status = "disabled"; };
+&cpu7 { status = "disabled"; };
