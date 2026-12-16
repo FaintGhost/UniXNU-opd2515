@@ -1,14 +1,17 @@
 # OPPO Pad mini (OPD2515 / OP6548L1) bring-up defconfig for iPadOS 27.0.1 (arm64e / XNU 12377).
-# Keep storage, display, input, and GPU disabled until EL1 PAC and post-MMU kernel entry are verified.
+# Matches arm64e iPadOS 27 core flags (source corecrypto + chained fixups + DT panic region);
+# storage, display, input, and GPU stay disabled until EL1 PAC and post-MMU entry are verified.
 CONFIG_XNU_BUILD_ARCHIVES=y
 CONFIG_XNU_SOURCE_CORECRYPTO14=y
 CONFIG_XNU_SOURCE_PTHREAD=y
 CONFIG_XNU_ARM_DT_PLATFORM=y
 CONFIG_XNU_ARMCPU=y
 CONFIG_XNU_NATIVE_ARCH_TIMER=y
-CONFIG_XNU_NATIVE_AES=y
 CONFIG_XNU_NATIVE_PAN=y
-CONFIG_XNU_CRYPTO_BOOTSTRAP="prelinked"
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_DT_PANIC_REGION=y
+CONFIG_XNU_ARMVIRT_PLATFORM=n
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
 # CONFIG_XNU_NATIVE_UFS is not set
 # CONFIG_XNU_NATIVE_ADRENO is not set

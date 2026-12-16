@@ -90,7 +90,15 @@ jobs:
         run: |
           ./unixnu ipsw info -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common
           ./unixnu ipsw fetch -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common
-          ./unixnu build kernel -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common
+          if ! ./unixnu build kernel -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common; then
+            echo "=== LTO / KERNEL FAILURE TAIL ==="
+            for f in out/opd2515/*/*/tree/build/xnu/fileset-reference/*/lto-build.log out/opd2515/*/*/logs/*.log; do
+              [ -f "$f" ] || continue
+              echo "--- $f (last 40 lines) ---"
+              tail -n 40 "$f"
+            done
+            exit 1
+          fi
 
       - name: Build payload (optional)
         if: inputs.build_payload
@@ -111,6 +119,7 @@ jobs:
           path: |
             UniXNU/status.json
             UniXNU/out/opd2515/*/*/logs/**
+            UniXNU/out/opd2515/*/*/tree/build/xnu/fileset-reference/*/lto-build.log
             UniXNU/out/opd2515/*/*/device-tree/hardware.dtb
             UniXNU/out/opd2515/*/*/kernel/kernel.macho
             UniXNU/out/opd2515/*/*/payload/payload.img

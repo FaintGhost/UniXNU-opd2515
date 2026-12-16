@@ -58,7 +58,6 @@ archives = [
   "build-corecrypto-14.py --namespace",
   "component:ArmDTPlatform",
   "component:ArmCpu",
-  "component:SoftwareAES",
   "build-libpthread-kernel.py",
   "build-fileset-release-reference.py --tree . --lto",
 ]
