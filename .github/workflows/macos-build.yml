@@ -74,6 +74,20 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
+      - name: Cache UniXNU feeds and XNU build outputs
+        uses: actions/cache@v4
+        with:
+          key: opd2515-ipados${{ inputs.os }}-v1-${{ hashFiles('device/board.toml', 'device/configs/*', 'device/feeds.toml', 'device/patches/**') }}-${{ github.run_id }}
+          restore-keys: |
+            opd2515-ipados${{ inputs.os }}-v1-
+          path: |
+            UniXNU/out/feeds
+            UniXNU/out/ipsw
+            UniXNU/out/opd2515/ipados-27.0.1-24A446/opd2515_ipados27/xnu-inputs.json
+            UniXNU/out/opd2515/ipados-27.0.1-24A446/opd2515_ipados27/tree/.cache/xnu-work
+            UniXNU/out/opd2515/ipados-27.0.1-24A446/opd2515_ipados27/tree/.cache/fakeroot
+            UniXNU/out/opd2515/ipados-27.0.1-24A446/opd2515_ipados27/tree/build/xnu
+
       - name: Resolve configuration and verify porting record
         working-directory: UniXNU
         run: |
