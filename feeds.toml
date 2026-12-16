@@ -1,8 +1,8 @@
-﻿# Replace the git URL below once UniXNU-sm8845-common is published to your GitHub account.
+﻿# Pinned shared SM8845 Format-2 SoC repository.
 # For local development, local.toml (or --local-module soc:sm8845=../UniXNU-sm8845-common)
 # resolves the sibling checkout directly without requiring a remote fetch.
 [[source]]
 name = "sm8845"
 kind = "soc"
-git = "https://github.com/REPLACE/UniXNU-sm8845-common"
+git = "https://github.com/nansi00/UniXNU-sm8845-common"
 commit = "ac99a220da127561bba3dee37b8cf8f2692de940"

@@ -46,7 +46,5 @@ python3 scripts/porting-record.py check --device ../UniXNU-opd2515
 ```
 
 使用 GitHub Actions（`macos-26` Runner）构建 XNU 内核：
-1. 将 `UniXNU-sm8845-common` 与 `UniXNU-opd2515` 推送到你的 GitHub 账号；
-2. 将 `feeds.toml` 与 `.github/workflows/macos-build.yml` 中的 `REPLACE` 替换为你的 GitHub 用户名，并为 `UniXNU-opd2515` 添加仓库 Topic `unixnu`；
-3. 在仓库 Settings → Secrets 添加 `UNIXNU_UNIQUE_CHIP_ID`（8 位十六进制平台种子）；
-4. 手动触发 Actions 中的 **OPD2515 macOS kernel build**。
+1. 在仓库 Settings → Secrets 添加 `UNIXNU_UNIQUE_CHIP_ID`（8 位十六进制平台种子，仅勾选 `build_payload` 时必需）；
+2. 手动触发 Actions 中的 **OPD2515 macOS kernel build**（默认 `os = 27`，先只构建内核校验）。

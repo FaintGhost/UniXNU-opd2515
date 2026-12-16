@@ -19,7 +19,7 @@ on:
       soc_repository:
         description: "Shared SM8845 SoC repo (owner/name)"
         type: string
-        default: "REPLACE/UniXNU-sm8845-common"
+        default: "nansi00/UniXNU-sm8845-common"
       soc_ref:
         description: "Shared SM8845 SoC branch or commit SHA"
         type: string
