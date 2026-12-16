@@ -1,2 +1,6 @@
 # Board-specific XNU 12377 (arm64e) patch series for OPD2515.
-# Empty at initial bring-up; shared arm64e/OS/SoC patches run first.
+# Applies the Darwin 26 OS patches directly while omitting upstream
+# zzz-boot-progress.patch, whose bsd_init.c context depends on sheng-platform-power.patch.
+arch:../../../patches/xnu-12377/darwin26-syscalls.patch
+arch:../../../patches/xnu-12377/darwin26-kpi.patch
+arch:../../../patches/xnu-12377/darwin26-shared-region.patch

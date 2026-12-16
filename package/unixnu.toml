@@ -1,0 +1,22 @@
+# UniXNU boot menu configuration for OPPO Pad mini (OPD2515 / OP6548L1).
+version = 1
+
+[boot]
+timeout = 5
+default = "xnu"
+
+[[driver]]
+path = "Drivers/DarwinBoot.efi"
+connect = false
+
+[[entry]]
+id = "xnu"
+title = "OPPO Pad mini (OPD2515) - iPadOS 27 (arm64e)"
+type = "xnu"
+path = "Payloads/kernel.macho"
+
+[[entry]]
+id = "exit"
+title = "Return to firmware"
+type = "action"
+action = "exit"

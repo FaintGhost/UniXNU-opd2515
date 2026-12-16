@@ -49,7 +49,6 @@ config_fragments = [
 patch_series = [
   "arch:patches/xnu/series",
   "soc:patches/xnu-12377/series",
-  "os:patches/xnu/series",
   "device:patches/xnu-12377/series",
 ]
 # Minimal bring-up archive chain for arm64e iPadOS 27 (XNU 12377.121.6):
