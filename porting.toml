@@ -44,35 +44,37 @@ evidence = [
 
 [[area]]
 id = "firmware"
-status = "planned"
+status = "device-verified"
 components = ["XnuPrelink", "DarwinBoot"]
-paths = ["board.toml", "proprietary-files.txt", "package/**"]
+paths = ["board.toml", "proprietary-files.txt", "package/**", "tools/pack-bds-bootimg.py", "docs/evidence/bds-unixnu-menu-smoke.jpg"]
 inputs = [
-  "Unlocked stock GBL/BDS fastboot environment supporting `fastboot boot` (verifiedbootstate=orange, flash.locked=0).",
-  "UniXNU.efi, DarwinBoot.efi, and boot-image ramdisk recovery / Mu-Silicium UEFI decision.",
+  "Unlocked stock GBL/BDS fastboot environment (serial 0000000000000000) supporting memory-only `fastboot boot` of AArch64 PE/COFF EFI binaries.",
+  "UniXNU.efi (110,080 B, built with Mu_Basecore + CLANGPDB in WSL2 Ubuntu-24.04) and DarwinBoot.efi.",
 ]
 configuration = [
   "bootimg.image sets header_version = 0, base = 0x10000000, kernel_offset = 0x8000, tags_offset = 0x100, pagesize = 4096.",
-  "bootimg.dtb_node injects /reserved-memory/splash_region at 0xFC800000 + 0x2B00000 (cont_splash_region).",
+  "tools/pack-bds-bootimg.py packs UniXNU.efi into an Android header-v0 boot image (boot-smoke.img, 114,688 B) for memory-only `fastboot boot`.",
 ]
 procedure = [
-  "Test boot images strictly with `fastboot boot`; never flash or erase boot, abl, xbl, efisp, persist, or recovery partitions.",
-  "Integrate UniXNU package + DarwinBoot and verify BDS loads UniXNU.efi, mounts the payload ramdisk, and hands off to XNU.",
+  "Enter BDS Fastboot (hold Volume Down at white boot text; serial 0000000000000000), never flash or erase any partition.",
+  "Run `fastboot boot out/boot-smoke.img` and confirm UniXNU v0.1.0 menu rendering, key input, countdown, and clean return to BDS Fastboot.",
 ]
 findings = [
-  "Stock boot_b uses Android boot header v4, while BDS fastboot accepts header v0 boot images for `fastboot boot`.",
-  "Device runs under Gunyah EL2 hypervisor (/hypervisor compatible qcom,gunyah-hypervisor-1.0).",
+  "Stock OPPO ABL fastboot (serial 7b94398a) prints `Booting Normal Boot` and safely returns to fastboot when given a raw PE/COFF UniXNU.efi.",
+  "BDS Fastboot (serial 0000000000000000) directly executes UniXNU.efi from boot-smoke.img in 0.006s, displaying UniXNU v0.1.0 on the 1680x2520 framebuffer (`no boot entry found`, `drivers 0 loaded / 0 failed`), with physical key input returning cleanly to BDS Fastboot.",
 ]
 completion = [
-  "UEFI/BDS path loads UniXNU.efi, finds the FAT payload volume, loads DarwinBoot.efi, validates trust cache, and hands off to XNU.",
+  "BDS executes UniXNU.efi, mounts the FAT payload ramdisk, loads DarwinBoot.efi, validates trust cache, and hands off to XNU.",
 ]
 limits = [
-  "Firmware package and UEFI/BDS boot-image packaging have not been built or tested on this device yet.",
+  "No-payload UniXNU.efi menu execution is device-verified on BDS; BDS ramdisk discovery, Security2-safe DarwinBoot.efi loading, and XNU handoff are next.",
 ]
 next_action = [
-  "Build UniXNU.efi and DarwinBoot.efi in WSL2/macOS CI and perform a minimal no-payload `fastboot boot` smoke test on BDS.",
+  "Build DarwinBoot.efi, integrate BDS boot-buffer ramdisk discovery and memory-buffer LoadImage retry, and test payload discovery + DarwinBoot handoff on BDS.",
 ]
-evidence = []
+evidence = [
+  { kind = "device", reference = "docs/evidence/bds-unixnu-menu-smoke.jpg", command = "fastboot boot out/boot-smoke.img", revision = "861c3829815fd1ec89e09a725d33c0c28abff491", result = "BDS Fastboot (0000000000000000) booted boot-smoke.img (sha256=080c98b4...) in 0.006s; UniXNU v0.1.0 menu rendered clearly on screen and returned cleanly to BDS Fastboot on key press." },
+]
 
 [[area]]
 id = "cpu"
