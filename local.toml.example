@@ -1,3 +1,5 @@
 # Copy to local.toml (ignored by Git) for local module overrides during bring-up.
-[local.soc]
-sm8845 = "../UniXNU-sm8845-common"
+[[source]]
+name = "sm8845"
+kind = "soc"
+local = "../UniXNU-sm8845-common"
