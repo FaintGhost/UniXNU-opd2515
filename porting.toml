@@ -84,7 +84,7 @@ evidence = [
 
 [[area]]
 id = "cpu"
-status = "implemented"
+status = "device-verified"
 components = ["ArmCpu"]
 paths = ["dts/opd2515.dts", "configs/opd2515_ipados27_defconfig", "configs/opd2515_ipados17_defconfig", "patches/**"]
 inputs = [
@@ -98,29 +98,29 @@ configuration = [
 ]
 procedure = [
   "Compile dts/opd2515.dts with dtc (all 8 CPUs enabled) and generate ADT via make-adt.py for ipados-27.0.1-24A446.",
-  "Boot with smp=1 armcpu-self-ipi=1 and verify all 8 cores register without Aff2 collision or AppleARMCPU hijack, then log per-core armcpu_smp_running/step/fail and timer/IPI counters.",
+  "Boot with smp=1 armcpu-self-ipi=1 and verify all 8 cores register, come online via PSCI CPU_ON, and take live GICv3 SGI IPIs and timer interrupts.",
 ]
 findings = [
   "SM8845 GICv3 base (0x17000000 / 0x17080000) and #interrupt-cells (3) differ from SM8550 (0x17100000 / 0x17180000, 4 cells).",
   "Device-verified: arm64e EL1 PAC key registers and pointer authentication do NOT trap under Gunyah EL2 on SM8845P Oryon; XNU 12377.121.6 boots cleanly through ArmCpu, GICv3, CoreCrypto POST, AMFI, IOKit, APFS, and bsd_init to IOFindBSDRoot.",
   "When smp=0 and secondary CPU nodes are present in ADT, ArmCpu::probe() declines cpu1..cpu5 and prelinked AppleARMCPU (IOProbeScore 100) claims them, consuming ml_processor_register slots and causing `ArmCpu: CPU 0 registration failed: 5 @ArmCpu.cpp:662`.",
-  "With sm8845-mpidr-aff2.patch (50a5a67) + all 8 CPU nodes enabled + `smp=1 armcpu-self-ipi=1`, XNU booted cleanly all the way to IOFindBSDRoot (`Failed to mount root device @IOKitBSDInit.cpp:1001`) with zero ArmCpu errors and ~8.1 MiB additional per-CPU memory allocated (`free=0x172ca2` vs `0x1734bc` single-core).",
+  "Device-verified 8/8 SMP: with sm8845-mpidr-aff2.patch + `smp=1 armcpu-self-ipi=1`, OPD2515 reported `topo=8 real=8 online=8/8` across both clusters (`cl=0` 0x0..0x500 and `cl=1` 0x10000..0x10100), with live architectural timer interrupts (`timer=10, 4`) and GICv3 SGI IPIs delivered on all 8 cores (`ipi=2, 6, 7, 8, 1, 1, 1, 1`).",
 ]
 completion = [
   "EL1 PAC key registers and PACIA/AUTIA are verified non-trapping on every enabled core.",
   "Boot CPU completes MMU enable and reaches XNU C startup; secondary cores come online via PSCI CPU_ON with working timer and IPIs.",
 ]
 limits = [
-  "All 8 Oryon CPU nodes boot cleanly with smp=1 and sm8845-mpidr-aff2.patch to Stage 5; explicit per-core armcpu_smp_running/step/timer/IPI telemetry printout is the remaining check before marking cpu device-verified.",
+  "All 8 Oryon cores, EL1 PAC, GICv3, PSCI CPU_ON, timers, and SGI IPIs are device-verified; cluster Edge migration tuning (armcpu-edge=1) and CPUFreq scaling remain for later stages.",
 ]
 next_action = [
-  "Add ramoops log capture + per-core ArmCpu SMP/IPI/timer status summary to confirm armcpu_smp_running == 7 across all 8 cores.",
+  "Proceed with Stage 6 UFS storage and display bring-up on the verified 8-core arm64e baseline.",
 ]
 evidence = [
   { kind = "source", reference = "docs/evidence/live-hardware-inventory.txt", result = "Records verified Oryon MPIDR affinities, GICv3 0x17000000/0x17080000, PSCI smc, and Linux paca/pacg flags." },
   { kind = "device", reference = "docs/evidence/xnu-armcpu-reg-failed-5.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "1c6f081ea88e7d662833c1c491cffc00d8fb7a29", result = "Captured `ArmCpu: CPU 0 registration failed: 5 @ArmCpu.cpp:662`, identifying prelinked AppleARMCPU claiming declined secondary CPU nubs under smp=0." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-iofindbsdroot-stage5-pass.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "1c6f081ea88e7d662833c1c491cffc00d8fb7a29", result = "With single-core cpu0 ADT, arm64e EL1 PAC + ArmCpu + GICv3 + timer passed cleanly and booted through _kernel_bootstrap_thread -> _bsd_init -> _IOFindBSDRoot (`Failed to mount root device @IOKitBSDInit.cpp:1001`)." },
-  { kind = "device", reference = "docs/evidence/xnu-ipados27-smp8-iofindbsdroot.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "0ec6ad31004a63a6b01919f7c99aeba116bde4b0", result = "With sm8845-mpidr-aff2.patch + 8-core ADT (cpu0..cpu7) + `smp=1 armcpu-self-ipi=1`, booted cleanly through live fbconsole and bsd_init to IOFindBSDRoot (pages=0x174461, free=0x172ca2) with zero ArmCpu registration errors." },
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-smp8-online-all8-cores.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "d0bc56676deb229928931fbaa9f84226420d38db", result = "Device-verified 8/8 Oryon cores online (`OPD2515 SMP: topo=8 real=8 online=8/8`), cl=0 (0x0..0x500) + cl=1 (0x10000..0x10100), live timers and GICv3 SGI IPIs on every core." },
 ]
 
 [[area]]
@@ -162,33 +162,38 @@ evidence = [
 
 [[area]]
 id = "storage"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["board.toml", "docs/evidence/live-hardware-inventory.txt"]
+paths = ["board.toml", "patches/xnu-12377/opd2515-smp-report.patch", "docs/evidence/live-hardware-inventory.txt", "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", "docs/evidence/xnu-ipados27-smp8-online-all8-cores.jpg"]
 inputs = [
-  "UFS host controller /soc/ufshc@1d84000 (ICE 0x1d88000, MCQ 0x1da0000, SPI 265), PHY /soc/ufsphy_mem@1d80000 (qcom,ufs-phy-qmp-v4-canoe), APPS SMMU 0x15000000.",
+  "UFS host controller /soc/ufshc@1d84000 (UFSHCI 4.0, ICE 0x1d88000, MCQ 0x1da0000, SPI 265), PHY /soc/ufsphy_mem@1d80000 (qcom,ufs-phy-qmp-v4-canoe), APPS SMMU 0x15000000 (SID 0x60, 36-bit IOVA, dma-coherent).",
   "256 GiB UFS userdata (/dev/block/sda15): 4096-byte sectors, first_lba = 4379372, last_lba = 61853690 (~219.25 GiB).",
 ]
 configuration = [
-  "board.toml [userdata] records exact 4K LBA bounds for this 256 GiB unit; CONFIG_XNU_NATIVE_UFS stays disabled during initial kernel bring-up.",
+  "board.toml [userdata] records exact 4K LBA bounds for this 256 GiB unit; opt-in read-only probe (`opd-ufs-probe=1/2`) inspects UFS and SMMU without writing to disk.",
 ]
 procedure = [
-  "Defer XNU UFS and root-volume bring-up until post-MMU kernel C startup and reliable panic/log output work.",
-  "Audit SM8845 UFS MCQ/ICE/SMMU differences against ShengUfs before enabling native UFS.",
+  "Run read-only `opd-ufs-probe=1` to confirm UEFI UFS/SMMU handoff state, then `opd-ufs-probe=2` with SMMU VA64 bypass takeover to verify NOP OUT, INQUIRY, READ CAPACITY (16), and LUN 0 LBA 1 GPT read.",
+  "Adapt ShengUfs for SM8845P once read-only SCSI/GPT verification passes.",
 ]
 findings = [
   "This 256 GiB unit's userdata starts at 4K LBA 4379372 and ends at 61853690; never reuse LBA geometry from 512 GiB OPD2515 units.",
+  "Device-verified UFS handoff (`opd-ufs-probe=1`): `ver=0x400 cap=0xd5c7031f mcqcap=0x20e0071f hce=0x1 hcs=0x10f cfg=0x0 utrlba=0x00000000d48d7000 dbr=0x0 rsr=0x1` — UEFI leaves SM8845P UFS 4.0 in Legacy SDB mode (`MCQE=0`), matching ShengUfs's firmware-adoption model.",
+  "Device-verified APPS SMMU handoff: `idr0=0x4c017e80 idr1=0x60000050 idr2=0x5211` (80 context banks, 128 global pages, 36-bit IAS/OAS, AArch64 4K Stage-1), `SMMU[0]: smr=0x80000060 s2cr=0x00000000` with `cb0(cbar=0x1f000 cba2r=0x1 sctlr=0xa9f00e0)`.",
+  "First `opd-ufs-probe=2` NOP OUT without SMMU bank takeover timed out (`ocs=0xfe`) on firmware cb0; adding clean top-bank VA64 SMMU takeover + fault/Hibern8 diagnostics next.",
 ]
 completion = [
   "XNU UFS driver initializes ufshc@1d84000, reads GPT cleanly, and mounts the configured iPadOS root volume without corrupting unrelated partitions.",
 ]
 limits = [
-  "Storage driver is not enabled and SM8845 UFS MCQ/SMMU adaptation is not started.",
+  "UFS and APPS SMMU register handoff state is device-verified; DMA/SCSI/GPT block read and full ShengUfs root mount remain in progress.",
 ]
 next_action = [
-  "Keep storage disabled until post-MMU XNU boot and log capture are working.",
+  "Verify read-only NOP OUT, INQUIRY, READ CAPACITY (16), and LBA 1 GPT read with SMMU top-bank VA64 bypass takeover.",
 ]
-evidence = []
+evidence = [
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "d0bc56676deb229928931fbaa9f84226420d38db", result = "Read-only probe confirmed UFSHCI 4.0 Legacy SDB handoff (ver=0x400, hce=1, hcs=0x10f, cfg=0, utrlba=0xd48d7000) and APPS SMMU 0x15000000 geometry (idr1=0x60000050, idr2=0x5211, SMR[0]=0x80000060)." },
+]
 
 [[area]]
 id = "display"
