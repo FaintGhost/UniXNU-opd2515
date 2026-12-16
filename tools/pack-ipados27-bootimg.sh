@@ -17,7 +17,7 @@ if [ -z "$SEED" ]; then
   echo "error: set UNIXNU_UNIQUE_CHIP_ID=<8-hex-digits> in your local environment (never commit it)" >&2
   exit 1
 fi
-KERNEL_ARGS=${UNIXNU_KERNEL_ARGS:-"-v serial=3 debug=0x14e use_contiguous_hint=0 kt_fixed_zones=120 -no_slto_panic disable-watchdogd=1"}
+KERNEL_ARGS=${UNIXNU_KERNEL_ARGS:-"-v serial=3 debug=0x14e smp=1 armcpu-self-ipi=1 use_contiguous_hint=0 kt_fixed_zones=120 -no_slto_panic disable-watchdogd=1"}
 PROBE_MODE=${UNIXNU_PROBE_MODE:-"panic-screen"} # panic-screen | stage3-reset | none
 
 if [ ! -f "$KERNEL" ]; then

@@ -93,33 +93,34 @@ inputs = [
   "All 8 cores report paca and pacg in Linux /proc/cpuinfo under Gunyah EL2.",
 ]
 configuration = [
-  "dts/sm8845.dtsi defines all 8 Oryon MPIDRs, cluster-type E/P, PSCI smc, 19.2 MHz timer, and GICv3.",
-  "dts/opd2515.dts temporarily disables cpu1..cpu7 for single-core bring-up until smp=1 and sm8845-mpidr-aff2.patch are enabled.",
+  "dts/sm8845.dtsi defines all 8 Oryon MPIDRs (6x cluster0 0x0..0x500 + 2x cluster1 0x10000..0x10100), cluster-type E/P, PSCI smc, 19.2 MHz timer, and GICv3.",
+  "sm8845-mpidr-aff2.patch preserves MPIDR_AFF2_MASK in ml_get_cpu_number() and #0xFFFFFF in start.s; kernel_args enables smp=1 armcpu-self-ipi=1.",
 ]
 procedure = [
-  "Compile dts/opd2515.dts with dtc and generate ADT via make-adt.py for ipados-27.0.1-24A446.",
-  "Boot single-core arm64e kernel on hardware to verify EL1 PAC, GICv3 (0x17000000/0x17080000), and architectural timer before enabling 8-core SMP.",
+  "Compile dts/opd2515.dts with dtc (all 8 CPUs enabled) and generate ADT via make-adt.py for ipados-27.0.1-24A446.",
+  "Boot with smp=1 armcpu-self-ipi=1 and verify all 8 cores register without Aff2 collision or AppleARMCPU hijack, then log per-core armcpu_smp_running/step/fail and timer/IPI counters.",
 ]
 findings = [
   "SM8845 GICv3 base (0x17000000 / 0x17080000) and #interrupt-cells (3) differ from SM8550 (0x17100000 / 0x17180000, 4 cells).",
   "Device-verified: arm64e EL1 PAC key registers and pointer authentication do NOT trap under Gunyah EL2 on SM8845P Oryon; XNU 12377.121.6 boots cleanly through ArmCpu, GICv3, CoreCrypto POST, AMFI, IOKit, APFS, and bsd_init to IOFindBSDRoot.",
   "When smp=0 and secondary CPU nodes are present in ADT, ArmCpu::probe() declines cpu1..cpu5 and prelinked AppleARMCPU (IOProbeScore 100) claims them, consuming ml_processor_register slots and causing `ArmCpu: CPU 0 registration failed: 5 @ArmCpu.cpp:662`.",
-  "XNU ml_get_cpu_number() masks MPIDR with (MPIDR_AFF1_MASK | MPIDR_AFF0_MASK) = 0xFFFF, which aliases Cluster 1 (cpu6=0x10000, cpu7=0x10100) onto Cluster 0 (0x0, 0x100); sm8845-mpidr-aff2.patch is required for 8-core SMP.",
+  "With sm8845-mpidr-aff2.patch (50a5a67) + all 8 CPU nodes enabled + `smp=1 armcpu-self-ipi=1`, XNU booted cleanly all the way to IOFindBSDRoot (`Failed to mount root device @IOKitBSDInit.cpp:1001`) with zero ArmCpu errors and ~8.1 MiB additional per-CPU memory allocated (`free=0x172ca2` vs `0x1734bc` single-core).",
 ]
 completion = [
   "EL1 PAC key registers and PACIA/AUTIA are verified non-trapping on every enabled core.",
   "Boot CPU completes MMU enable and reaches XNU C startup; secondary cores come online via PSCI CPU_ON with working timer and IPIs.",
 ]
 limits = [
-  "Boot CPU (cpu0), EL1 PAC, GICv3, and architectural timer are device-verified through Stage 5; secondary CPUs (cpu1..cpu7) remain disabled pending sm8845-mpidr-aff2.patch and smp=1 testing.",
+  "All 8 Oryon CPU nodes boot cleanly with smp=1 and sm8845-mpidr-aff2.patch to Stage 5; explicit per-core armcpu_smp_running/step/timer/IPI telemetry printout is the remaining check before marking cpu device-verified.",
 ]
 next_action = [
-  "Add sm8845-mpidr-aff2.patch to UniXNU-sm8845-common, re-enable cpu1..cpu7 with smp=1, and verify 8-core PSCI CPU_ON + IPIs + per-core timers.",
+  "Add ramoops log capture + per-core ArmCpu SMP/IPI/timer status summary to confirm armcpu_smp_running == 7 across all 8 cores.",
 ]
 evidence = [
   { kind = "source", reference = "docs/evidence/live-hardware-inventory.txt", result = "Records verified Oryon MPIDR affinities, GICv3 0x17000000/0x17080000, PSCI smc, and Linux paca/pacg flags." },
   { kind = "device", reference = "docs/evidence/xnu-armcpu-reg-failed-5.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "1c6f081ea88e7d662833c1c491cffc00d8fb7a29", result = "Captured `ArmCpu: CPU 0 registration failed: 5 @ArmCpu.cpp:662`, identifying prelinked AppleARMCPU claiming declined secondary CPU nubs under smp=0." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-iofindbsdroot-stage5-pass.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "1c6f081ea88e7d662833c1c491cffc00d8fb7a29", result = "With single-core cpu0 ADT, arm64e EL1 PAC + ArmCpu + GICv3 + timer passed cleanly and booted through _kernel_bootstrap_thread -> _bsd_init -> _IOFindBSDRoot (`Failed to mount root device @IOKitBSDInit.cpp:1001`)." },
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-smp8-iofindbsdroot.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "0ec6ad31004a63a6b01919f7c99aeba116bde4b0", result = "With sm8845-mpidr-aff2.patch + 8-core ADT (cpu0..cpu7) + `smp=1 armcpu-self-ipi=1`, booted cleanly through live fbconsole and bsd_init to IOFindBSDRoot (pages=0x174461, free=0x172ca2) with zero ArmCpu registration errors." },
 ]
 
 [[area]]
@@ -410,20 +411,23 @@ procedure = [
   "Record every build command, commit SHA, artifact hash, symbolized backtrace, and device photo in docs/evidence/ and porting.toml.",
 ]
 findings = [
-  "Entry stage squares (green = DarwinBoot ExitBootServices, blue = XNU entry, magenta = MMU enable) and framebuffer panic_screen rendered legibly on the 1680x2520 display across four hardware runs with full register dumps, backtraces, and page counters.",
+  "Entry stage squares (green = DarwinBoot ExitBootServices, blue = XNU entry, magenta = MMU enable) and framebuffer panic_screen rendered legibly on the 1680x2520 display across hardware runs with full register dumps, backtraces, and page counters.",
   "Symbolizing the Stage 5 panic backtrace via llvm-nm on kernel.macho decoded _IOFindBSDRoot.cold.6+0x68 <- _IOFindBSDRoot+0xfa0 <- _bsd_init+0x714 <- _kernel_bootstrap_thread+0x3ec <- _Call_continuation+0x70.",
+  "opd2515-framebuffer-console.patch (switch_to_video_console + initialize_screen(NULL, kPETextScreen)) enabled live scrolling verbose boot output on the 1680x2520 display, showing AppleImage4, AMFI (`Booted in a VM`), Sandbox, vnguard, both external trust cache modules (0 & 1), MAC, dlil/lo0, APFS v3288.2.1, AppleFSCompressionTypeZlib, and `Waiting on IOMedia UUID 2F8E6EED-68D5-4261-B8A3-12571BAA2DD4`.",
 ]
 completion = [
   "Every milestone has reproducible host commands, commit SHAs, and device-observed log or photo evidence.",
 ]
 limits = [
-  "Normal scrolling kprintf/IOLog text is currently suppressed by kPEGraphicsMode until kPETextScreen framebuffer console patch is added.",
+  "Logs are currently read visually from the 1680x2520 framebuffer console; persistent RAM ramoops capture for direct `adb` text retrieval is planned next.",
 ]
 next_action = [
-  "Add opd2515-framebuffer-console.patch (switch_to_video_console + initialize_screen(NULL, kPETextScreen)) to enable full live scrolling verbose boot logs on screen.",
+  "Inspect OPD2515 Android pstore/ramoops physical address via read-only ADB and add a RAM-only console tee for direct text log extraction.",
 ]
 evidence = [
   { kind = "source", reference = "docs/evidence/live-hardware-inventory.txt", result = "Baseline hardware inventory captured directly from the target tablet." },
   { kind = "device", reference = "docs/evidence/xnu-arm64e-first-post-mmu-panic.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "1c6f081ea88e7d662833c1c491cffc00d8fb7a29", result = "First framebuffer panic_screen capture showing arm_vm_init.c:1107 assert with full register dump and symbolized backtrace." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-iofindbsdroot-stage5-pass.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "1c6f081ea88e7d662833c1c491cffc00d8fb7a29", result = "Stage 5 completion capture showing `Failed to mount root device @IOKitBSDInit.cpp:1001` and symbolized _IOFindBSDRoot <- _bsd_init <- _kernel_bootstrap_thread stack." },
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-fbconsole-verbose-log.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "0ec6ad31004a63a6b01919f7c99aeba116bde4b0", result = "Verified live scrolling framebuffer console showing AppleImage4, AMFI, Sandbox, vnguard, both external trust caches, APFS v3288.2.1, AppleFSCompressionTypeZlib, and Waiting on IOMedia." },
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-smp8-fbconsole.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "0ec6ad31004a63a6b01919f7c99aeba116bde4b0", result = "Verified live scrolling framebuffer console under 8-core SMP (`smp=1 armcpu-self-ipi=1`)." },
 ]
