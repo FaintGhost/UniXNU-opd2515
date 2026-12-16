@@ -1,0 +1,59 @@
+OPPO Pad mini (OPD2515 / OP6548L1) Live Hardware Inventory
+==========================================================
+Captured via read-only ADB/root inspection on 2026-12-16.
+
+1. Identity & Bootloader
+- ro.product.model              : OPD2515
+- ro.product.name               : OPD2515
+- ro.product.device             : OP6548L1
+- ro.board.platform             : canoe
+- ro.soc.model                  : SM8845P
+- /sys/devices/soc0/soc_id      : 727
+- /sys/devices/soc0/machine     : ALORP
+- /sys/devices/soc0/revision    : 1.0
+- ro.build.fingerprint          : OPPO/OPD2515/OP6548L1:17/CP2A.260605.016/B.390ad9a-1281655-12dd9f7:user/release-keys
+- Kernel                        : 6.12.69-android16-6-g242e1a07f878-ab15865446-4k (4 KiB page size)
+- Bootloader state              : unlocked (verifiedbootstate=orange, flash.locked=0, slot=_b)
+- Hypervisor                    : Gunyah (/hypervisor compatible qcom,gunyah-hypervisor-1.0)
+- Live FDT root                 : model="Qualcomm Technologies, Inc. Alor MTP,ivy"
+                                  compatible="qcom,alor-mtp", "qcom,alor", "qcom,mtp", "qcom,alorp-mtp", "qcom,alorp"
+                                  qcom,msm-id=<0x2d7 0x10000 0x2ad 0x10000>, qcom,board-id=<0x10008 0x0>
+
+2. CPU Topology & arm64e (PAC)
+- 8x Qualcomm Oryon cores (implementer=0x51, part=0x002)
+  - Cluster 0 (6 cores, variant=0x5): MPIDR 0x0, 0x100, 0x200, 0x300, 0x400, 0x500
+  - Cluster 1 (2 cores, variant=0x4): MPIDR 0x10000, 0x10100
+- PSCI                          : arm,psci-1.0, method="smc"
+- Architectural timer           : 19.2 MHz (0x124f800), PPIs <1 13>, <1 14>, <1 11>, <1 10>
+- GICv3 (/soc/interrupt-controller@17000000):
+  - GICD                        : 0x17000000 + 0x10000
+  - GICR                        : 0x17080000 + 0x200000 (stride 0x40000)
+  - #interrupt-cells            : 3
+- /proc/cpuinfo PAC features    : All 8 cores advertise `paca` and `pacg` (plus `bti`, `sve2`, `sme`, `ecv`)
+  under Linux EL1 running beneath Gunyah EL2.
+  Note: XNU EL1 five-key-register write & PACIA/AUTIA non-trapping must still be confirmed during XNU entry.
+
+3. Memory Map (12 GiB LPDDR5X) & Framebuffer
+- MemTotal                      : 11700296 kB (~12 GiB LPDDR5X)
+- High DRAM runs in /memory     : 0x8c0000000 + 0xc0000000 (3 GiB)
+                                  0x980000000 + 0x180000000 (6 GiB)
+- Fixed reserved-memory count   : 69 nodes in /reserved-memory
+- Bring-up DRAM window audit    : 0x980000000..0xB00000000 (6 GiB) has zero overlap with fixed reserved-memory nodes.
+- Splash framebuffer            : /reserved-memory/splash_region label="cont_splash_region"
+                                  reg=<0x0 0xfc800000 0x0 0x2b00000>, 1680x2520 @ 32 bpp (stride 6720 B)
+
+4. Storage, Display, Input, GPU, Connectivity & Audio
+- UFS host controller           : /soc/ufshc@1d84000 (reg 0x1d84000+0x3000, ICE 0x1d88000, MCQ 0x1da0000, SPI 265)
+- UFS PHY                       : /soc/ufsphy_mem@1d80000 (qcom,ufs-phy-qmp-v4-canoe)
+- APPS SMMU                     : /soc/apps-smmu@15000000 (qcom,qsmmu-v500)
+- Userdata (/dev/block/sda15)   : 4096-byte sectors, first_lba=4379372, last_lba=61853690 (~219.25 GiB, 256 GiB UFS)
+- Display panel                 : BOE XN254_P_D_A0040 DSC command-mode (1680x2520, 420 dpi)
+- MDSS / DSI                    : mdss_mdp@9800000, dsi_ctrl0@9ac0000, dsi_ctrl1@9ac3000
+- Touch & stylus                : Goodix GT9966 (/soc/goodix_gt9966@0, SPI hbp_spi), OPPO Pencil 3
+- Physical keys                 : pmic_pwrkey, pmic_resin, gpio-keys
+- GPU                           : Adreno 829 (qcom,adreno-gpu-gen8-9-0 @ 0x3d00000), GMU (qcom,gen8-gmu @ 0x3d37000),
+                                  GPU SMMU (qcom,qsmmu-v500 @ 0x3da0000)
+- Wi-Fi / BT                    : Qualcomm WCN7750 (qca_cld3_wcn7750, ICNSS direct-link / QRTR), BT UART @ 0x898000
+- USB                           : DWC3 @ 0xa600000, HS-PHY @ 0x88e3000, SS-PHY @ 0x88e8000
+- Audio                         : WCD9378 (alor-mtp-wcd9378-snd-card) + ADSP
+- Debug UART                    : /soc/qcom,qupv3_1_geni_se@ac0000/qcom,qup_uart@a9c000 (115200n8)

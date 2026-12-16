@@ -1,0 +1,160 @@
+# UniXNU Format-2 board description for OPPO Pad mini (OPD2515 / OP6548L1).
+#
+# Hardware facts were extracted directly from the live device FDT and sysfs:
+#   Model / Device : OPD2515 / OP6548L1 (12 GiB LPDDR5X, 256 GiB UFS)
+#   SoC            : Qualcomm SM8845P ("Alor" / ALORP, soc_id 727, rev 1.0)
+#   CPU            : 8x Oryon (6x cluster0 0x0..0x500 + 2x cluster1 0x10000..0x10100)
+#   PAC / arm64e   : All 8 cores advertise paca + pacg under Linux EL1 (XNU EL1 PAC test pending)
+#   Display        : 1680x2520 BOE XN254_P_D_A0040, cont_splash_region @ 0xFC800000 + 0x2B00000
+#   Touch / Wi-Fi  : Goodix GT9966 (SPI) / Qualcomm WCN7750 / WCD9378 audio codec
+#
+# Safety rule:
+#   Bring-up images are tested ONLY with `fastboot boot`.
+#   Do NOT run `fastboot flash`, `erase`, or `format` on any partition.
+
+schema_version = 2
+
+[board]
+name = "opd2515"
+soc = "SM8845"
+soc_source = "sm8845"
+os_profile = "ipados-27.0.1-24A446"
+description = "OPPO Pad mini (OPD2515 / OP6548L1, SM8845P Alor, 12 GiB / 256 GiB)"
+kit = "opd2515"
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "XnuPrelink",
+  "DarwinBoot",
+]
+
+[userdata]
+# Measured from live /dev/block/sda15 (4096-byte logical/hw sector, 256 GiB UFS):
+#   start_512 = 35034976 -> first_lba = 4379372
+#   size_512  = 459794552 -> 57474319 4K LBAs -> last_lba = 61853690 (~219.25 GiB)
+first_lba = 4379372
+last_lba = 61853690
+lba_bytes = 4096
+
+[kernel]
+defconfig = "opd2515_ipados27_defconfig"
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/sm8845.config",
+  "os:configs/ipados.config",
+]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu-12377/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu-12377/series",
+]
+# Minimal bring-up archive chain for arm64e iPadOS 27 (XNU 12377.121.6):
+# storage, display, touch, and GPU archives remain excluded until post-MMU bring-up is verified.
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-libpthread-kernel.py",
+  "build-fileset-release-reference.py --tree . --lto",
+]
+
+[bootimg.image]
+header_version = 0
+base = 0x10000000
+kernel_offset = 0x8000
+tags_offset = 0x100
+pagesize = 4096
+
+[[bootimg.dtb_node]]
+path = "/reserved-memory/splash_region"
+props = [
+  { name = "label", type = "s", value = "cont_splash_region" },
+  { name = "reg", type = "x", value = ["0x0", "0xfc800000", "0x0", "0x2b00000"] },
+]
+
+[payload]
+volume = "OPD2515"
+size_mib = 208
+loader = "firmware"
+title = "OPPO Pad mini (OPD2515) - iPadOS 27"
+# 6 GiB bring-up DRAM window at 0x980000000..0xB00000000; audited against all 69 fixed
+# reserved-memory nodes in the live OPD2515 FDT (zero overlap).
+dram_size = "0x180000000"
+panic_screen = true
+timeout = 5
+kernel_args = ["-v", "serial=3", "debug=0x14e", "cpus=1", "-no_slto_panic", "disable-watchdogd=1"]
+
+[payload.adt]
+# Match iPadOS 27 profile chip_id (iPad17,3 = 33090 -> 0x8142) once Lockdown/MobileGestalt
+# is needed; unique_chip_id must be passed via UNIXNU_UNIQUE_CHIP_ID and never committed.
+chip_id = "8142"
+owned_memory_size = "0x180000000"
+packed_data_ramdisk = true
+unique_chip_id = "required"
+
+[device_tree]
+source = "device:dts/opd2515.dts"
+include_dirs = ["soc:dts"]
+
+[adt.chosen.u32]
+# SM8845 has no Apple CTRR hardware.
+kernel-ctrr-to-be-enabled = 0
+display-scale = 2
+display-rotation = 0
+
+[adt.defaults.u32]
+sleep-disabled = 1
+vmm-present = 1
+
+[adt.product.string]
+artwork-display-gamut = "sRGB"
+
+[adt.buttons.string]
+compatible = "buttons"
+device_type = "buttons"
+
+[adt.buttons.strings]
+button-names = ["hold", "voldown", "volup"]
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"ipados-27.0.1-24A446" = "opd2515_ipados27_defconfig"
+"ipados-17.7.11-21H461" = "opd2515_ipados17_defconfig"
+
+# Optional arm64 fallback profile for bring-up comparison if EL1 PAC requires extra work.
+[os_overrides."ipados-17.7.11-21H461".kernel]
+defconfig = "opd2515_ipados17_defconfig"
+config_fragments = [
+  "arch:configs/common.config",
+  "soc:configs/sm8845.config",
+  "os:configs/ipados.config",
+]
+patch_series = [
+  "arch:patches/xnu/series",
+  "soc:patches/xnu/series",
+  "os:patches/xnu/series",
+  "device:patches/xnu/series",
+]
+archives = [
+  "build-corecrypto-14.py",
+  "build-corecrypto-14.py --namespace",
+  "component:ArmDTPlatform",
+  "component:ArmCpu",
+  "component:SoftwareAES",
+  "build-software-aes-bindings.py",
+  "build-libpthread-kernel.py",
+]
+
+[os_overrides."ipados-17.7.11-21H461".payload]
+title = "OPPO Pad mini (OPD2515) - iPadOS 17"
+
+[os_overrides."ipados-17.7.11-21H461".payload.adt]
+chip_id = "8011"

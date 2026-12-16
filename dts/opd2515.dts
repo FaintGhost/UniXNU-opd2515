@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Board device tree for OPPO Pad mini (OPD2515 / OP6548L1), Qualcomm SM8845P ("Alor").
+//
+// All addresses below were extracted from /sys/firmware/fdt on this unit:
+//   - 12 GiB LPDDR5X RAM; 6 GiB contiguous bring-up window 0x980000000..0xB00000000
+//     checked against all 69 fixed reserved-memory nodes (zero overlap).
+//   - Continuous splash framebuffer: 1680x2520 @ 32bpp, 0xFC800000 + 0x2B00000.
+
+/dts-v1/;
+/include/ "sm8845.dtsi"
+
+/ {
+    model = "OPPO Pad mini (OPD2515 / OP6548L1)";
+    compatible = "oppo,opd2515", "qcom,alor-mtp", "qcom,alor", "qcom,mtp", "qcom,alorp-mtp", "qcom,alorp";
+
+    memory@980000000 {
+        device_type = "memory";
+        reg = <0x9 0x80000000 0x1 0x80000000>;
+    };
+
+    reserved-memory {
+        #address-cells = <2>;
+        #size-cells = <2>;
+        ranges;
+
+        splash_region: framebuffer@fc800000 {
+            label = "cont_splash_region";
+            reg = <0x0 0xfc800000 0x0 0x2b00000>;
+            no-map;
+        };
+    };
+};

@@ -1,0 +1,3 @@
+# Required firmware inputs: relative path | source | SHA-256 | consumer
+# Populate each entry once the corresponding subsystem driver (GPU, Touch, Wi-Fi, ADSP) is enabled.
+# Do not commit proprietary firmware binaries or Apple IPSW artifacts to this repository.

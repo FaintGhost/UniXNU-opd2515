@@ -1,0 +1,2 @@
+# Board-specific XNU 12377 (arm64e) patch series for OPD2515.
+# Empty at initial bring-up; shared arm64e/OS/SoC patches run first.
