@@ -1,0 +1,462 @@
+From: UniXNU OPD2515 Port <porter@local>
+Subject: [PATCH] package: add BDS boot.img ramdisk discovery and Security2-safe memory LoadImage retry
+
+On OPPO Pad mini (OPD2515) stock GBL/BDS fastboot:
+1. BDS executes UniXNU.efi from the Android boot image kernel segment but does
+   not publish the ramdisk segment in FDT /chosen. BootRamDisk.c checks /chosen
+   first and falls back to locating the retained Android boot image header +
+   AArch64 PE kernel in EfiLoaderData/EfiBootServicesData memory descriptors,
+   exposing the ramdisk as a read-only EFI_BLOCK_IO_PROTOCOL and connecting the
+   FAT filesystem driver.
+2. Vendor Security2 returns EFI_ACCESS_DENIED for path-based LoadImage on the
+   ramdisk volume. Retrying LoadImage from a memory buffer (while still invoking
+   firmware Security2 authentication) allows Drivers/DarwinBoot.efi to load.
+
+This patch performs zero writes to userdata or any persistent partition.
+
+---
+ package/UniXNUPkg/Library/UniXNULib/BootRamDisk.c | 256 ++++++++++++++++++++++
+ package/UniXNUPkg/Library/UniXNULib/Inject.c      |  24 ++
+ package/UniXNUPkg/Library/UniXNULib/Internal.h    |   5 +
+ package/UniXNUPkg/Library/UniXNULib/Main.c        |   1 +
+ package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf |   1 +
+ 5 files changed, 287 insertions(+)
+ create mode 100644 package/UniXNUPkg/Library/UniXNULib/BootRamDisk.c
+
+diff --git a/package/UniXNUPkg/Library/UniXNULib/BootRamDisk.c b/package/UniXNUPkg/Library/UniXNULib/BootRamDisk.c
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/package/UniXNUPkg/Library/UniXNULib/BootRamDisk.c
+@@ -0,0 +1,350 @@
++/** @file
++  Publish an Android boot image ramdisk as a read-only UEFI block device
++  when UniXNU.efi is launched standalone under GBL/BDS fastboot boot.
++
++  SPDX-License-Identifier: BSD-2-Clause-Patent
++**/
++
++#include "Internal.h"
++
++#include <Guid/Fdt.h>
++#include <Library/FdtLib.h>
++#include <Protocol/BlockIo.h>
++#include <Protocol/DevicePath.h>
++
++#define BOOT_RAMDISK_BLOCK_SIZE   512
++#define BOOT_SCAN_MIN_IMAGE_SIZE  218000000ULL
++#define BOOT_SCAN_MAX_BYTES       0x80000000ULL
++#define BOOT_SCAN_MAX_CANDIDATES  64
++
++#pragma pack (1)
++typedef struct {
++  VENDOR_DEVICE_PATH          Vendor;
++  EFI_DEVICE_PATH_PROTOCOL    End;
++} BOOT_RAMDISK_DEVICE_PATH;
++#pragma pack ()
++
++STATIC BOOT_RAMDISK_DEVICE_PATH  mBootRamDiskDevicePath = {
++  {
++    {
++      HARDWARE_DEVICE_PATH,
++      HW_VENDOR_DP,
++      { (UINT8)sizeof (VENDOR_DEVICE_PATH), (UINT8)(sizeof (VENDOR_DEVICE_PATH) >> 8) }
++    },
++    { 0xA9C6827C, 0x1BD8, 0x410C, { 0x88, 0x5A, 0xC4, 0x65, 0x00, 0xF7, 0xD8, 0x36 } }
++  },
++  {
++    END_DEVICE_PATH_TYPE,
++    END_ENTIRE_DEVICE_PATH_SUBTYPE,
++    { sizeof (EFI_DEVICE_PATH_PROTOCOL), 0 }
++  }
++};
++
++STATIC UINT8                  *mBootRamDiskBase;
++STATIC EFI_BLOCK_IO_MEDIA     mBootRamDiskMedia;
++STATIC EFI_BLOCK_IO_PROTOCOL  mBootRamDiskBlockIo;
++
++STATIC
++UINT64
++ReadFdtCells (
++  IN CONST VOID  *Data,
++  IN UINT32      Cells
++  )
++{
++  if (Cells == 2) {
++    return Fdt64ToCpu (ReadUnaligned64 (Data));
++  }
++  return Fdt32ToCpu (ReadUnaligned32 (Data));
++}
++
++STATIC
++EFI_STATUS
++EFIAPI
++BootRamDiskReset (
++  IN EFI_BLOCK_IO_PROTOCOL  *This,
++  IN BOOLEAN                ExtendedVerification
++  )
++{
++  return EFI_SUCCESS;
++}
++
++STATIC
++EFI_STATUS
++EFIAPI
++BootRamDiskRead (
++  IN  EFI_BLOCK_IO_PROTOCOL  *This,
++  IN  UINT32                 MediaId,
++  IN  EFI_LBA                Lba,
++  IN  UINTN                  BufferSize,
++  OUT VOID                   *Buffer
++  )
++{
++  if ((Buffer == NULL) || (BufferSize == 0) || ((BufferSize % BOOT_RAMDISK_BLOCK_SIZE) != 0)) {
++    return EFI_INVALID_PARAMETER;
++  }
++  if (MediaId != mBootRamDiskMedia.MediaId) {
++    return EFI_MEDIA_CHANGED;
++  }
++  if ((Lba > mBootRamDiskMedia.LastBlock) ||
++      (((UINT64)(BufferSize / BOOT_RAMDISK_BLOCK_SIZE)) > (mBootRamDiskMedia.LastBlock + 1 - Lba))) {
++    return EFI_INVALID_PARAMETER;
++  }
++  CopyMem (Buffer, mBootRamDiskBase + Lba * BOOT_RAMDISK_BLOCK_SIZE, BufferSize);
++  return EFI_SUCCESS;
++}
++
++STATIC
++EFI_STATUS
++EFIAPI
++BootRamDiskWrite (
++  IN EFI_BLOCK_IO_PROTOCOL  *This,
++  IN UINT32                 MediaId,
++  IN EFI_LBA                Lba,
++  IN UINTN                  BufferSize,
++  IN VOID                   *Buffer
++  )
++{
++  return EFI_WRITE_PROTECTED;
++}
++
++STATIC
++EFI_STATUS
++EFIAPI
++BootRamDiskFlush (
++  IN EFI_BLOCK_IO_PROTOCOL  *This
++  )
++{
++  return EFI_SUCCESS;
++}
++
++STATIC
++BOOLEAN
++BootImageLayout (
++  IN  CONST UINT8  *Image,
++  IN  UINT64       Limit,
++  OUT UINT64       *RamDiskOffset,
++  OUT UINT64       *RamDiskSize
++  )
++{
++  UINT32       KernelSize;
++  UINT32       RamDiskBytes;
++  UINT32       PageSize;
++  UINT32       HeaderVersion;
++  UINT32       PeOffset;
++  UINT64       KernelOffset;
++  UINT64       Offset;
++  CONST UINT8  *Kernel;
++
++  if ((Limit < 4096) || (CompareMem (Image, "ANDROID!", 8) != 0)) {
++    return FALSE;
++  }
++  KernelSize    = ReadUnaligned32 (&Image[8]);
++  RamDiskBytes  = ReadUnaligned32 (&Image[16]);
++  PageSize      = ReadUnaligned32 (&Image[36]);
++  HeaderVersion = ReadUnaligned32 (&Image[40]);
++  if ((PageSize != 4096) || (KernelSize < 0x40) || (RamDiskBytes < BOOT_RAMDISK_BLOCK_SIZE)) {
++    return FALSE;
++  }
++  KernelOffset = (HeaderVersion >= 3) ? 4096 : PageSize;
++  if ((KernelOffset > Limit) || ((UINT64)KernelSize > (Limit - KernelOffset))) {
++    return FALSE;
++  }
++  Offset = KernelOffset + ALIGN_VALUE ((UINT64)KernelSize, 4096);
++  if ((Offset > Limit) || ((UINT64)RamDiskBytes > (Limit - Offset))) {
++    return FALSE;
++  }
++  Kernel = Image + KernelOffset;
++  if ((Kernel[0] != 'M') || (Kernel[1] != 'Z')) {
++    return FALSE;
++  }
++  PeOffset = ReadUnaligned32 (&Kernel[0x3C]);
++  if ((PeOffset > KernelSize - 6) ||
++      (ReadUnaligned32 (&Kernel[PeOffset]) != 0x00004550) ||
++      (ReadUnaligned16 (&Kernel[PeOffset + 4]) != 0xAA64)) {
++    return FALSE;
++  }
++  *RamDiskOffset = Offset;
++  *RamDiskSize   = RamDiskBytes;
++  return TRUE;
++}
++
++STATIC
++BOOLEAN
++FindBootImageRamDisk (
++  OUT UINT64  *Start,
++  OUT UINT64  *End
++  )
++{
++  EFI_STATUS             Status;
++  EFI_MEMORY_DESCRIPTOR  *Map;
++  UINTN                  MapSize;
++  UINTN                  MapKey;
++  UINTN                  DescSize;
++  UINT32                 DescVersion;
++  UINTN                  Index;
++  UINTN                  Count;
++  EFI_MEMORY_DESCRIPTOR  *Desc;
++  UINT64                 Base;
++  UINT64                 Limit;
++  UINT64                 Offset;
++  UINT64                 Length;
++  UINT64                 Scanned;
++  UINTN                  Candidates;
++  UINTN                  Attempts;
++
++  Map      = NULL;
++  MapSize  = 0;
++  DescSize = sizeof (EFI_MEMORY_DESCRIPTOR);
++  for (Attempts = 0; Attempts < 4; Attempts++) {
++    Status = gBS->GetMemoryMap (&MapSize, Map, &MapKey, &DescSize, &DescVersion);
++    if (Status != EFI_BUFFER_TOO_SMALL) {
++      break;
++    }
++    if (Map != NULL) {
++      FreePool (Map);
++      Map = NULL;
++    }
++    MapSize += 16 * DescSize;
++    Map      = AllocatePool (MapSize);
++    if (Map == NULL) {
++      return FALSE;
++    }
++  }
++  if (EFI_ERROR (Status) || (DescSize < sizeof (EFI_MEMORY_DESCRIPTOR)) || ((MapSize % DescSize) != 0)) {
++    if (Map != NULL) {
++      FreePool (Map);
++    }
++    return FALSE;
++  }
++
++  Count      = MapSize / DescSize;
++  Scanned    = 0;
++  Candidates = 0;
++  for (Index = 0; Index < Count; Index++) {
++    Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Index * DescSize);
++    if (((Desc->Type != EfiLoaderData) && (Desc->Type != EfiBootServicesData)) ||
++        ((Desc->Attribute & EFI_MEMORY_WB) == 0) ||
++        ((Desc->Attribute & (EFI_MEMORY_RP | EFI_MEMORY_RUNTIME)) != 0) ||
++        (Desc->PhysicalStart == 0) ||
++        ((Desc->PhysicalStart & (EFI_PAGE_SIZE - 1)) != 0) ||
++        (Desc->NumberOfPages > (MAX_UINT64 >> EFI_PAGE_SHIFT))) {
++      continue;
++    }
++    Base  = Desc->PhysicalStart;
++    Limit = LShiftU64 (Desc->NumberOfPages, EFI_PAGE_SHIFT);
++    if ((Limit < BOOT_SCAN_MIN_IMAGE_SIZE) || (Limit > MAX_UINT64 - Base)) {
++      continue;
++    }
++    if (Candidates >= BOOT_SCAN_MAX_CANDIDATES) {
++      break;
++    }
++    if (Limit > BOOT_SCAN_MAX_BYTES - Scanned) {
++      continue;
++    }
++    Candidates++;
++    Scanned += Limit;
++    if (BootImageLayout ((CONST UINT8 *)(UINTN)Base, Limit, &Offset, &Length)) {
++      *Start = Base + Offset;
++      *End   = *Start + Length;
++      FreePool (Map);
++      return TRUE;
++    }
++  }
++
++  FreePool (Map);
++  return FALSE;
++}
++
++EFI_STATUS
++UniXNUInstallBootRamDisk (
++  VOID
++  )
++{
++  EFI_STATUS  Status;
++  VOID        *Fdt;
++  INT32       Chosen;
++  INT32       StartLength;
++  INT32       EndLength;
++  CONST VOID  *StartProperty;
++  CONST VOID  *EndProperty;
++  UINT64      Start;
++  UINT64      End;
++  UINT64      LastBlock;
++  EFI_HANDLE  Handle;
++
++  if (mBootRamDiskBlockIo.Media != NULL) {
++    return EFI_ALREADY_STARTED;
++  }
++
++  Start = 0;
++  End   = 0;
++  Fdt   = NULL;
++  Status = EfiGetSystemConfigurationTable (&gFdtTableGuid, &Fdt);
++  if (!EFI_ERROR (Status) && (Fdt != NULL) && (FdtCheckHeader (Fdt) == 0)) {
++    Chosen = FdtPathOffset (Fdt, "/chosen");
++    if (Chosen >= 0) {
++      StartProperty = FdtGetProp (Fdt, Chosen, "linux,initrd-start", &StartLength);
++      EndProperty   = FdtGetProp (Fdt, Chosen, "linux,initrd-end", &EndLength);
++      if ((StartProperty != NULL) && (EndProperty != NULL) &&
++          ((StartLength == 4) || (StartLength == 8)) &&
++          ((EndLength == 4) || (EndLength == 8))) {
++        Start = ReadFdtCells (StartProperty, StartLength / 4);
++        End   = ReadFdtCells (EndProperty, EndLength / 4);
++        if ((Start == 0) || (End <= Start) || ((End - Start) < BOOT_RAMDISK_BLOCK_SIZE)) {
++          Start = 0;
++          End   = 0;
++        }
++      }
++    }
++  }
++
++  if (Start == 0) {
++    if (!FindBootImageRamDisk (&Start, &End)) {
++      return EFI_NOT_FOUND;
++    }
++  }
++
++  if ((End <= Start) || ((End - Start) < BOOT_RAMDISK_BLOCK_SIZE) ||
++      (End > (MAX_UINT64 - (BOOT_RAMDISK_BLOCK_SIZE - 1)))) {
++    return EFI_INVALID_PARAMETER;
++  }
++
++  End       = ALIGN_VALUE (End, BOOT_RAMDISK_BLOCK_SIZE);
++  LastBlock = (End - Start) / BOOT_RAMDISK_BLOCK_SIZE - 1;
++
++  mBootRamDiskBase                   = (UINT8 *)(UINTN)Start;
++  mBootRamDiskMedia.MediaId          = 1;
++  mBootRamDiskMedia.RemovableMedia   = FALSE;
++  mBootRamDiskMedia.MediaPresent     = TRUE;
++  mBootRamDiskMedia.LogicalPartition = FALSE;
++  mBootRamDiskMedia.ReadOnly         = TRUE;
++  mBootRamDiskMedia.WriteCaching     = FALSE;
++  mBootRamDiskMedia.BlockSize        = BOOT_RAMDISK_BLOCK_SIZE;
++  mBootRamDiskMedia.IoAlign          = 1;
++  mBootRamDiskMedia.LastBlock        = LastBlock;
++
++  mBootRamDiskBlockIo.Revision    = EFI_BLOCK_IO_PROTOCOL_REVISION;
++  mBootRamDiskBlockIo.Media       = &mBootRamDiskMedia;
++  mBootRamDiskBlockIo.Reset       = BootRamDiskReset;
++  mBootRamDiskBlockIo.ReadBlocks  = BootRamDiskRead;
++  mBootRamDiskBlockIo.WriteBlocks = BootRamDiskWrite;
++  mBootRamDiskBlockIo.FlushBlocks = BootRamDiskFlush;
++
++  Handle = NULL;
++  Status = gBS->InstallMultipleProtocolInterfaces (
++                  &Handle,
++                  &gEfiDevicePathProtocolGuid,
++                  &mBootRamDiskDevicePath,
++                  &gEfiBlockIoProtocolGuid,
++                  &mBootRamDiskBlockIo,
++                  NULL
++                  );
++  if (EFI_ERROR (Status)) {
++    mBootRamDiskBlockIo.Media = NULL;
++    return Status;
++  }
++
++  UniXNULog ("boot ramdisk: 0x%lx-0x%lx (%u bytes)", Start, End, (UINT32)(End - Start));
++  gBS->ConnectController (Handle, NULL, NULL, TRUE);
++  return EFI_SUCCESS;
++}
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Inject.c b/package/UniXNUPkg/Library/UniXNULib/Inject.c
+index 08f07b8..2222222 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Inject.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Inject.c
+@@ -77,6 +77,9 @@ UniXNUInjectDrivers (
+   EFI_DEVICE_PATH_PROTOCOL   *Path;
+   EFI_HANDLE                 Image;
+   EFI_LOADED_IMAGE_PROTOCOL  *Loaded;
++  VOID                       *DriverImage;
++  UINTN                      DriverImageSize;
++  EFI_STATUS                 PathStatus;
+   BOOLEAN                    NeedConnect;
+ 
+   NeedConnect = FALSE;
+@@ -90,8 +93,28 @@ UniXNUInjectDrivers (
+       continue;
+     }
+ 
++    Image      = NULL;
+     Status = gBS->LoadImage (FALSE, ImageHandle, Path, NULL, 0, &Image);
++    PathStatus = Status;
+     FreePool (Path);
++    if (Status == EFI_ACCESS_DENIED) {
++      DriverImage = NULL;
++      Status      = UniXNUReadFile (Driver->Volume, Driver->File, &DriverImage, &DriverImageSize);
++      if (!EFI_ERROR (Status)) {
++        Status = gBS->LoadImage (
++                        FALSE,
++                        ImageHandle,
++                        NULL,
++                        DriverImage,
++                        DriverImageSize,
++                        &Image
++                        );
++        FreePool (DriverImage);
++      }
++      UniXNULog ("driver %s (%a): path load %r; memory load %r",
++                 Driver->File, Driver->Origin, PathStatus, Status);
++    }
++
+     if (EFI_ERROR (Status)) {
+       //
+       // LoadImage may hand back a handle on security failures; drop it.
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Internal.h b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+index 1111111..2222222 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Internal.h
++++ b/package/UniXNUPkg/Library/UniXNULib/Internal.h
+@@ -666,4 +666,9 @@ UniXNUMenuConfirm (
+   OUT UINTN      *Choice
+   );
+ 
++EFI_STATUS
++UniXNUInstallBootRamDisk (
++  VOID
++  );
++
+ #endif
+diff --git a/package/UniXNUPkg/Library/UniXNULib/Main.c b/package/UniXNUPkg/Library/UniXNULib/Main.c
+index 1111111..2222222 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/Main.c
++++ b/package/UniXNUPkg/Library/UniXNULib/Main.c
+@@ -83,6 +83,7 @@ UniXNURun (
+   // SimpleFileSystem and payload discovery reports that no payload exists.
+   //
+   UniXNUConnectAll ();
++  UniXNUInstallBootRamDisk ();
+ 
+   UniXNUConfigLoad (ImageHandle, &Config);
+   UniXNULog (
+diff --git a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+index 1111111..2222222 100644
+--- a/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
++++ b/package/UniXNUPkg/Library/UniXNULib/UniXNULib.inf
+@@ -16,6 +16,7 @@
+ [Sources]
+   Internal.h
+   Boot.c
++  BootRamDisk.c
+   Config.c
+   Font.c
+   FontOcLike.c
