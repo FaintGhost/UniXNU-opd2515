@@ -1,0 +1,11 @@
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -820,6 +820,8 @@
+ 	 * This will start displaying progress to the user, start as early as possible
+ 	 */
+ 	initialize_screen(NULL, kPEAcquireScreen);
++	switch_to_video_console();
++	initialize_screen(NULL, kPETextScreen);
+ 
+ 	/*
+ 	 *	Initialize the shared region module.

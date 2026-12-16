@@ -5,4 +5,4 @@
 name = "sm8845"
 kind = "soc"
 git = "https://github.com/nansi00/UniXNU-sm8845-common"
-commit = "1e153f4ef5392b70c1c6ee37502b7d165a6b702d"
+commit = "50a5a6748eb8843c608fe4f8d196279e2f378dd2"
