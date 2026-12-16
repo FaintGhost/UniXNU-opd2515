@@ -46,34 +46,36 @@ evidence = [
 id = "firmware"
 status = "device-verified"
 components = ["XnuPrelink", "DarwinBoot"]
-paths = ["board.toml", "proprietary-files.txt", "package/**", "tools/pack-bds-bootimg.py", "docs/evidence/bds-unixnu-menu-smoke.jpg"]
+paths = ["board.toml", "proprietary-files.txt", "package/**", "patches/unixnu/**", "tools/pack-bds-bootimg.py", "tools/build-bds-efi.sh", "docs/evidence/bds-unixnu-menu-smoke.jpg", "docs/evidence/bds-darwinboot-loaded.jpg"]
 inputs = [
   "Unlocked stock GBL/BDS fastboot environment (serial 0000000000000000) supporting memory-only `fastboot boot` of AArch64 PE/COFF EFI binaries.",
-  "UniXNU.efi (110,080 B, built with Mu_Basecore + CLANGPDB in WSL2 Ubuntu-24.04) and DarwinBoot.efi.",
+  "UniXNU-bds.efi (111,616 B, built with Mu_Basecore + CLANGPDB + BDS ramdisk/Security2 patch) and DarwinBoot.efi (48,128 B).",
 ]
 configuration = [
   "bootimg.image sets header_version = 0, base = 0x10000000, kernel_offset = 0x8000, tags_offset = 0x100, pagesize = 4096.",
-  "tools/pack-bds-bootimg.py packs UniXNU.efi into an Android header-v0 boot image (boot-smoke.img, 114,688 B) for memory-only `fastboot boot`.",
+  "tools/build-bds-efi.sh applies patches/unixnu/0001-bds-ramdisk-and-security2-driver-load.patch (208 MiB safe descriptor threshold, zero userdata writes) and packs a 208 MiB FAT payload with unixnu.toml and DarwinBoot.efi.",
 ]
 procedure = [
   "Enter BDS Fastboot (hold Volume Down at white boot text; serial 0000000000000000), never flash or erase any partition.",
-  "Run `fastboot boot out/boot-smoke.img` and confirm UniXNU v0.1.0 menu rendering, key input, countdown, and clean return to BDS Fastboot.",
+  "Run `fastboot boot out/boot-darwinboot-test.img` and confirm config:\\EFI\\UniXNU\\unixnu.toml loads, the xnu boot entry appears, and `drivers 1 loaded / 0 failed` is displayed.",
 ]
 findings = [
   "Stock OPPO ABL fastboot (serial 7b94398a) prints `Booting Normal Boot` and safely returns to fastboot when given a raw PE/COFF UniXNU.efi.",
-  "BDS Fastboot (serial 0000000000000000) directly executes UniXNU.efi from boot-smoke.img in 0.006s, displaying UniXNU v0.1.0 on the 1680x2520 framebuffer (`no boot entry found`, `drivers 0 loaded / 0 failed`), with physical key input returning cleanly to BDS Fastboot.",
+  "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
+  "With 208 MiB boot-darwinboot-test.img, UniXNU v0.1.0 mounted the FAT payload, read `\\EFI\\UniXNU\\unixnu.toml`, loaded and started `Drivers/DarwinBoot.efi` (`drivers 1 loaded / 0 failed`), and invoked the XNU entry cleanly (returning expected `Not Found` while kernel.macho is absent).",
 ]
 completion = [
   "BDS executes UniXNU.efi, mounts the FAT payload ramdisk, loads DarwinBoot.efi, validates trust cache, and hands off to XNU.",
 ]
 limits = [
-  "No-payload UniXNU.efi menu execution is device-verified on BDS; BDS ramdisk discovery, Security2-safe DarwinBoot.efi loading, and XNU handoff are next.",
+  "BDS UniXNU menu, 208 MiB FAT ramdisk discovery, unixnu.toml parsing, and Security2-safe DarwinBoot.efi loading are device-verified with zero userdata writes; XNU kernel handoff and EL1 PAC testing await the cloud ipados-27 kernel.macho.",
 ]
 next_action = [
-  "Build DarwinBoot.efi, integrate BDS boot-buffer ramdisk discovery and memory-buffer LoadImage retry, and test payload discovery + DarwinBoot handoff on BDS.",
+  "Download kernel.macho from macOS CI, bundle iPadOS 27.0.1 trust cache + compiled ADT into a 208 MiB payload, and test DarwinBoot -> XNU handoff on BDS.",
 ]
 evidence = [
   { kind = "device", reference = "docs/evidence/bds-unixnu-menu-smoke.jpg", command = "fastboot boot out/boot-smoke.img", revision = "861c3829815fd1ec89e09a725d33c0c28abff491", result = "BDS Fastboot (0000000000000000) booted boot-smoke.img (sha256=080c98b4...) in 0.006s; UniXNU v0.1.0 menu rendered clearly on screen and returned cleanly to BDS Fastboot on key press." },
+  { kind = "device", reference = "docs/evidence/bds-darwinboot-loaded.jpg", command = "fastboot boot out/boot-darwinboot-test.img", revision = "3317f56e186e3b90daf87edf88d02e1f2b14bfaf", result = "BDS Fastboot booted 208 MiB boot-darwinboot-test.img (sha256=794e5fc0...) in 4.654s; mounted FAT payload, read \\EFI\\UniXNU\\unixnu.toml, loaded DarwinBoot.efi (`drivers 1 loaded / 0 failed`), and dispatched the iPadOS 27 (arm64e) XNU entry." },
 ]
 
 [[area]]
