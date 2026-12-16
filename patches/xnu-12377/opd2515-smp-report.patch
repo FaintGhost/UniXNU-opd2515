@@ -1,6 +1,6 @@
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -3406,3 +3406,27 @@
+@@ -3406,3 +3406,65 @@
  	return false;
  }
  #endif /* DEVELOPMENT || DEBUG || CONFIG_DTRACE || CONFIG_CSR_FROM_DT */
@@ -26,6 +26,44 @@
 +		    cdp != NULL ? (unsigned long long)cdp->cpu_stat.timer_cnt : 0ULL,
 +		    cdp != NULL ? (unsigned long long)cdp->cpu_stat.ipi_cnt : 0ULL,
 +		    cdp != NULL ? (unsigned long long)cdp->cpu_stat.irq_ex_cnt : 0ULL);
++	}
++
++	unsigned ufs_probe = 0;
++	if (PE_parse_boot_argn("opd-ufs-probe", &ufs_probe, sizeof(ufs_probe)) && ufs_probe != 0) {
++		vm_offset_t hc = ml_io_map((vm_offset_t)0x01d84000UL, 0x3000UL);
++		if (hc != 0) {
++			volatile uint32_t *r = (volatile uint32_t *)hc;
++			uint32_t cap = r[0x00 / 4], mcqcap = r[0x04 / 4], ver = r[0x08 / 4];
++			uint32_t isr = r[0x20 / 4], hcs = r[0x30 / 4], hce = r[0x34 / 4];
++			uint32_t utrlba = r[0x50 / 4], utrlbau = r[0x54 / 4];
++			uint32_t dbr = r[0x58 / 4], rsr = r[0x60 / 4], cfg = r[0x300 / 4];
++			printf("OPD2515 UFS: ver=0x%x cap=0x%x mcqcap=0x%x hce=0x%x hcs=0x%x cfg=0x%x\n",
++			    ver, cap, mcqcap, hce, hcs, cfg);
++			printf("OPD2515 UFS: is=0x%x utrlba=0x%08x%08x dbr=0x%x rsr=0x%x\n",
++			    isr, utrlbau, utrlba, dbr, rsr);
++		}
++		vm_offset_t smmu = ml_io_map((vm_offset_t)0x15000000UL, 0x10000UL);
++		if (smmu != 0) {
++			volatile uint32_t *s = (volatile uint32_t *)smmu;
++			uint32_t idr0 = s[0x20 / 4], idr1 = s[0x24 / 4], idr2 = s[0x28 / 4];
++			unsigned nsmr = idr0 & 0xffU;
++			if (nsmr > 128U) {
++				nsmr = 128U;
++			}
++			printf("OPD2515 SMMU: idr0=0x%x idr1=0x%x idr2=0x%x nsmr=%u\n",
++			    idr0, idr1, idr2, nsmr);
++			for (unsigned i = 0; i < nsmr; i++) {
++				uint32_t smr = s[(0x800 + 4 * i) / 4];
++				if ((smr & 0x80000000U) != 0) {
++					uint32_t mask = (smr >> 16) & 0x7fffU;
++					uint32_t sid = smr & 0x7fffU;
++					if (((sid ^ 0x60U) & ~mask) == 0 || ((sid ^ 0x800U) & ~mask) == 0) {
++						uint32_t s2cr = s[(0xc00 + 4 * i) / 4];
++						printf("OPD2515 SMMU[%u]: smr=0x%08x s2cr=0x%08x\n", i, smr, s2cr);
++					}
++				}
++			}
++		}
 +	}
 +}
 --- a/bsd/kern/bsd_init.c
