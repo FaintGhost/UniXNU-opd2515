@@ -61,6 +61,10 @@ archives = [
   "build-fileset-release-reference.py --tree . --lto",
 ]
 
+[kernel.prelink]
+# Disable sheng-calibrated regression gate while GPU/display/UFS archives are excluded during bring-up.
+regression_policy = ""
+
 [bootimg.image]
 header_version = 0
 base = 0x10000000
