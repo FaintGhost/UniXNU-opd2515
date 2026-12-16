@@ -9,7 +9,7 @@ summary = "OPPO Pad mini (OPD2515 / OP6548L1, Qualcomm SM8845P Alor, 12 GiB / 25
 [[area]]
 id = "configuration"
 status = "implemented"
-components = ["ArmDTPlatform", "ArmCpu", "SoftwareAES", "XnuPrelink", "DarwinBoot"]
+components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
 paths = ["board.toml", "feeds.toml", "configs/**", "local.toml.example", ".github/**", ".gitignore", "porting.toml"]
 inputs = [
   "Live hardware facts from OPD2515 / OP6548L1 (SM8845P / Alor, soc_id 727, 12 GiB RAM, 256 GiB UFS, Android 17 kernel 6.12.69-4k).",
@@ -77,7 +77,7 @@ evidence = []
 [[area]]
 id = "cpu"
 status = "implemented"
-components = ["ArmCpu", "SoftwareAES"]
+components = ["ArmCpu"]
 paths = ["dts/opd2515.dts", "configs/opd2515_ipados27_defconfig", "configs/opd2515_ipados17_defconfig", "patches/**"]
 inputs = [
   "8x Qualcomm Oryon cores (implementer 0x51, part 0x002): 6x cluster0 (0x0..0x500) + 2x cluster1 (0x10000..0x10100).",
