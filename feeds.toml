@@ -1,4 +1,4 @@
-﻿# Pinned shared SM8845 Format-2 SoC repository.
+# Pinned shared SM8845 Format-2 SoC repository.
 # For local development, local.toml (or --local-module soc:sm8845=../UniXNU-sm8845-common)
 # resolves the sibling checkout directly without requiring a remote fetch.
 [[source]]
