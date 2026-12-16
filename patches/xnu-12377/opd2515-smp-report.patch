@@ -1,9 +1,24 @@
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -3406,3 +3406,281 @@
+@@ -3406,3 +3406,433 @@
  	return false;
  }
  #endif /* DEVELOPMENT || DEBUG || CONFIG_DTRACE || CONFIG_CSR_FROM_DT */
++
++static __attribute__((aligned(16384))) uint8_t opd2515_ufs_dma_buf[16384];
++static __attribute__((aligned(4096))) uint64_t opd2515_smmu_l1[512];
++
++static void
++opd2515_dcache_civac(const volatile void *addr, size_t len)
++{
++	uintptr_t p = (uintptr_t)addr & ~(uintptr_t)63UL;
++	uintptr_t end = (uintptr_t)addr + len;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	for (; p < end; p += 64UL) {
++		__asm__ volatile ("dc civac, %0" :: "r"(p) : "memory");
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++}
 +
 +static void
 +opd2515_be32(volatile uint8_t *p, uint32_t v)
@@ -36,8 +51,30 @@
 +	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 +}
 +
++static void
++opd2515_smmu_gtlbi(volatile uint32_t *s)
++{
++	s[0x60 / 4] = 0U; /* TLBIALLNSNH */
++	s[0x70 / 4] = 0U; /* TLBGSYNC */
++	__asm__ volatile ("dsb sy" ::: "memory");
++	for (unsigned i = 0; i < 100000U && (s[0x74 / 4] & 1U); i++) {
++		delay(1);
++	}
++}
++
++static void
++opd2515_smmu_cb_tlbi(volatile uint32_t *s, unsigned cb_off)
++{
++	s[(cb_off + 0x618U) / 4] = 0U; /* TLBIALL */
++	s[(cb_off + 0x7f0U) / 4] = 0U; /* TLBSYNC */
++	__asm__ volatile ("dsb sy" ::: "memory");
++	for (unsigned i = 0; i < 100000U && (s[(cb_off + 0x7f4U) / 4] & 1U); i++) {
++		delay(1);
++	}
++}
++
 +static uint32_t
-+opd2515_ufs_uic(volatile uint32_t *hc, uint32_t cmd, uint32_t arg1, uint32_t arg2, uint32_t *arg2_out)
++opd2515_ufs_uic(volatile uint32_t *hc, uint32_t cmd, uint32_t arg1, uint32_t arg2, uint32_t *arg3_out)
 +{
 +	hc[0x20 / 4] = 0x400U; /* clear UCCS */
 +	hc[0x94 / 4] = arg1;
@@ -49,7 +86,7 @@
 +	for (unsigned i = 0; i < 100000U; i++) {
 +		if (hc[0x20 / 4] & 0x400U) {
 +			hc[0x20 / 4] = 0x400U;
-+			if (arg2_out) *arg2_out = hc[0x98 / 4];
++			if (arg3_out) *arg3_out = hc[0x9c / 4];
 +			return hc[0x98 / 4] & 0xffU;
 +		}
 +		delay(1);
@@ -58,7 +95,7 @@
 +}
 +
 +static uint32_t
-+opd2515_ufs_exec(volatile uint32_t *hc, volatile uint8_t *virt, uint64_t phys,
++opd2515_ufs_exec(volatile uint32_t *hc, volatile uint8_t *virt, uint64_t phys, bool cached,
 +    uint8_t upiu_type, uint8_t lun, const uint8_t *cdb, unsigned cdb_len,
 +    uint8_t q_op, uint8_t q_idn, uint32_t data_len,
 +    uint32_t *resp_out, uint32_t *scsi_out, uint32_t *val_out)
@@ -102,14 +139,22 @@
 +		prd[2] = 0;
 +		prd[3] = data_len - 1U;
 +	}
-+	__asm__ volatile ("dsb sy" ::: "memory");
++	if (cached) {
++		opd2515_dcache_civac(virt, 16384U);
++	} else {
++		__asm__ volatile ("dsb sy" ::: "memory");
++	}
 +	hc[0x20 / 4] = 0xffffffffU;
 +	__asm__ volatile ("dsb sy" ::: "memory");
 +	hc[0x58 / 4] = 1U;
 +	__asm__ volatile ("dsb sy" ::: "memory");
-+	for (unsigned loops = 0; loops < 200000U; loops++) {
++	for (unsigned loops = 0; loops < 100000U; loops++) {
 +		if ((hc[0x58 / 4] & 1U) == 0) {
-+			__asm__ volatile ("dsb sy" ::: "memory");
++			if (cached) {
++				opd2515_dcache_civac(virt, 16384U);
++			} else {
++				__asm__ volatile ("dsb sy" ::: "memory");
++			}
 +			const volatile uint8_t *rsp = ucd + rsp_off;
 +			if (resp_out) *resp_out = rsp[6];
 +			if (scsi_out) *scsi_out = rsp[7];
@@ -119,6 +164,42 @@
 +		delay(1);
 +	}
 +	return 0xfeU;
++}
++
++static uint32_t
++opd2515_ufs_try_nop(volatile uint32_t *r, volatile uint32_t *s,
++    volatile uint8_t *virt, uint64_t phys, bool cached, const char *tag)
++{
++	if (r[0x58 / 4] & 1U) {
++		r[0x5c / 4] = ~1U; /* UTRLCLR slot 0 */
++		__asm__ volatile ("dsb sy" ::: "memory");
++		delay(100);
++	}
++	r[0x60 / 4] = 0U;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	for (unsigned i = 0; i < 10000U && (r[0x60 / 4] & 1U); i++) delay(10);
++
++	volatile uint32_t *w = (volatile uint32_t *)virt;
++	for (unsigned i = 0; i < 16384U / 4U; i++) w[i] = 0;
++	if (cached) {
++		opd2515_dcache_civac(virt, 16384U);
++	}
++	r[0x50 / 4] = (uint32_t)phys;
++	r[0x54 / 4] = (uint32_t)(phys >> 32);
++	r[0x20 / 4] = 0xffffffffU;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	r[0x60 / 4] = 1U;
++	__asm__ volatile ("dsb sy" ::: "memory");
++	for (unsigned i = 0; i < 100000U && (r[0x30 / 4] & 2U) == 0; i++) delay(1);
++
++	uint32_t resp = 0, scsi = 0, val = 0;
++	uint32_t ocs = opd2515_ufs_exec(r, virt, phys, cached, 0x00U, 0, NULL, 0, 0, 0, 0, &resp, &scsi, &val);
++	uint32_t cb0_fsr = s ? s[0x80058 / 4] : 0;
++	uint32_t cb79_fsr = s ? s[((128U + 79U) * 4096U + 0x58U) / 4] : 0;
++	uint32_t gfsr = s ? s[0x48 / 4] : 0;
++	printf("OPD2515 UFS [%s]: pa=0x%llx ocs=0x%x resp=0x%x is=0x%x dbr=0x%x gfsr=0x%x cb0f=0x%x cb79f=0x%x\n",
++	    tag, (unsigned long long)phys, ocs, resp, r[0x20 / 4], r[0x58 / 4], gfsr, cb0_fsr, cb79_fsr);
++	return ocs;
 +}
 +
 +static void
@@ -131,19 +212,40 @@
 +	}
 +	volatile uint32_t *r = (volatile uint32_t *)hc_va;
 +	uint32_t cap = r[0x00 / 4], ver = r[0x08 / 4];
-+	uint32_t ahit = r[0x18 / 4], isr = r[0x20 / 4], hcs = r[0x30 / 4], hce = r[0x34 / 4];
++	uint32_t isr = r[0x20 / 4], hcs = r[0x30 / 4], hce = r[0x34 / 4];
 +	uint32_t utrlba = r[0x50 / 4], utrlbau = r[0x54 / 4];
 +	uint32_t dbr = r[0x58 / 4], rsr = r[0x60 / 4], cfg = r[0x300 / 4];
-+	printf("OPD2515 UFS: ver=0x%x cap=0x%x hce=0x%x hcs=0x%x cfg=0x%x ahit=0x%x\n",
-+	    ver, cap, hce, hcs, cfg, ahit);
-+	printf("OPD2515 UFS: is=0x%x utrlba=0x%08x%08x dbr=0x%x rsr=0x%x\n",
-+	    isr, utrlbau, utrlba, dbr, rsr);
++	uint32_t cfg1 = r[0x118 / 4], hwv = r[0x120 / 4];
++	printf("OPD2515 UFS: ver=0x%x cap=0x%x hce=0x%x hcs=0x%x cfg=0x%x cfg1=0x%x hwv=0x%x\n",
++	    ver, cap, hce, hcs, cfg, cfg1, hwv);
++	printf("OPD2515 UFS: is=0x%x utrlba=0x%08x%08x dbr=0x%x rsr=0x%x uec=%x/%x/%x/%x/%x\n",
++	    isr, utrlbau, utrlba, dbr, rsr,
++	    r[0x38 / 4], r[0x3c / 4], r[0x40 / 4], r[0x44 / 4], r[0x48 / 4]);
 +
 +	vm_offset_t smmu_va = ml_io_map((vm_offset_t)0x15000000UL, 0xd0000UL);
 +	volatile uint32_t *s = (volatile uint32_t *)smmu_va;
++	uint32_t s2cr1_byp = 0xffffffffU;
 +	if (s != NULL) {
-+		printf("OPD2515 SMMU: scr0=0x%x gfsr=0x%x cb0(cbar=0x%x cba2r=0x%x sctlr=0x%x fsr=0x%x)\n",
-+		    s[0x00 / 4], s[0x48 / 4], s[0x1000 / 4], s[0x1800 / 4], s[0x80000 / 4], s[0x80058 / 4]);
++		uint64_t cb0_far = ((uint64_t)s[0x80064 / 4] << 32) | s[0x80060 / 4];
++		uint64_t cb0_ttbr0 = ((uint64_t)s[0x80024 / 4] << 32) | s[0x80020 / 4];
++		printf("OPD2515 SMMU: scr0=0x%x gfsr=0x%x cb0(cbar=0x%x cba2r=0x%x sctlr=0x%x fsr=0x%x far=0x%llx)\n",
++		    s[0x00 / 4], s[0x48 / 4], s[0x1000 / 4], s[0x1800 / 4], s[0x80000 / 4],
++		    s[0x80058 / 4], (unsigned long long)cb0_far);
++		if ((s[0x804 / 4] & 0x80000000U) == 0) {
++			uint32_t old_s2cr1 = s[0xc04 / 4];
++			s[0xc04 / 4] = 0x10000U;
++			__asm__ volatile ("dsb sy" ::: "memory");
++			s2cr1_byp = s[0xc04 / 4];
++			s[0xc04 / 4] = old_s2cr1;
++			__asm__ volatile ("dsb sy" ::: "memory");
++		}
++		printf("OPD2515 SMMU cb0: ttbr0=0x%llx tcr=0x%x tcr2=0x%x s2cr1_byp=0x%x\n",
++		    (unsigned long long)cb0_ttbr0, s[0x80030 / 4], s[0x80010 / 4], s2cr1_byp);
++		/* Clear stale cb0 FSR so any new fault is clearly visible. */
++		if (s[0x80058 / 4] != 0) {
++			s[0x80058 / 4] = s[0x80058 / 4];
++			__asm__ volatile ("dsb sy" ::: "memory");
++		}
 +	}
 +	if (level < 2U) {
 +		return;
@@ -158,98 +260,148 @@
 +		printf("OPD2515 UFS: list map failed pa=0x%llx\n", (unsigned long long)fw_list);
 +		return;
 +	}
-+	volatile uint8_t *virt = (volatile uint8_t *)list_va;
-+	volatile uint32_t *w = (volatile uint32_t *)list_va;
-+	for (unsigned i = 0; i < 16384U / 4U; i++) w[i] = 0;
-+	__asm__ volatile ("dsb sy" ::: "memory");
++	uint64_t hlos_pa = (uint64_t)kvtophys((vm_offset_t)opd2515_ufs_dma_buf);
++	uint64_t tbl_pa = (uint64_t)kvtophys((vm_offset_t)opd2515_smmu_l1);
++	printf("OPD2515 UFS DMA: fw=0x%llx hlos=0x%llx tbl=0x%llx mode=%u\n",
++	    (unsigned long long)fw_list, (unsigned long long)hlos_pa, (unsigned long long)tbl_pa, level);
++
 +	r[0x24 / 4] = 0U; /* mask interrupts */
 +	r[0x18 / 4] = 0U; /* disable auto-hibern8 during probe */
-+	r[0x60 / 4] = 0U; /* stop request list */
 +	__asm__ volatile ("dsb sy" ::: "memory");
-+	for (unsigned i = 0; i < 10000U && (r[0x60 / 4] & 1U); i++) delay(10);
 +
-+	/* Rebind UFS stream 0x60 (SMR[0]) to clean top bypass bank 79 (ShengUfs SmmuTakeover contract). */
++	uint32_t pm_val = 0, txg_val = 0, rxg_val = 0, h8_arg = 0;
++	uint32_t h8_rc = opd2515_ufs_uic(r, 0x17U, 0U, 0U, &h8_arg);
++	uint32_t pm_rc = opd2515_ufs_uic(r, 0x01U, (0x1571U << 16), 0U, &pm_val);
++	uint32_t txg_rc = opd2515_ufs_uic(r, 0x01U, (0x1568U << 16), 0U, &txg_val);
++	uint32_t rxg_rc = opd2515_ufs_uic(r, 0x01U, (0x1587U << 16), 0U, &rxg_val);
++	printf("OPD2515 UFS UIC: h8=0x%x pwr=0x%x(0x%x) txg=0x%x(0x%x) rxg=0x%x(0x%x) hcs=0x%x\n",
++	    h8_rc, pm_rc, pm_val, txg_rc, txg_val, rxg_rc, rxg_val, r[0x30 / 4]);
++
++	volatile uint8_t *win_virt = NULL;
++	uint64_t win_pa = 0;
++	bool win_cached = false;
++	uint32_t ocs = 0xfeU;
 +	unsigned bank = 79U;
 +	unsigned cb_off = (128U + bank) * 4096U;
-+	if (s != NULL) {
++
++	/* Mode 2: untouched UEFI cb0 + fw_list */
++	if (level == 2U) {
++		ocs = opd2515_ufs_try_nop(r, s, (volatile uint8_t *)list_va, fw_list, false, "cb0+fw");
++		if (ocs == 0U) {
++			win_virt = (volatile uint8_t *)list_va; win_pa = fw_list; win_cached = false;
++		}
++	}
++	/* Mode 2 fallthrough or Mode 3: untouched UEFI cb0 + HLOS DRAM */
++	if (ocs != 0U && (level == 2U || level == 3U) && hlos_pa != 0) {
++		ocs = opd2515_ufs_try_nop(r, s, opd2515_ufs_dma_buf, hlos_pa, true, "cb0+hlos");
++		if (ocs == 0U) {
++			win_virt = opd2515_ufs_dma_buf; win_pa = hlos_pa; win_cached = true;
++		}
++	}
++	/* Mode 2/3 fallthrough or Mode 4: cb79 bypass matching cb0 attrs + global TLBI */
++	if (ocs != 0U && s != NULL && (level >= 2U && level <= 4U) && hlos_pa != 0) {
++		s[0x800 / 4] = 0U;
++		opd2515_smmu_gtlbi(s);
++		s[cb_off / 4] = 0U;
++		s[(0x1800U + 4U * bank) / 4] = 1U;
++		s[(0x1000U + 4U * bank) / 4] = 0x1f000U;
++		s[cb_off / 4] = 0x0a9f00e0U;
++		if (s[(cb_off + 0x58U) / 4] != 0) s[(cb_off + 0x58U) / 4] = s[(cb_off + 0x58U) / 4];
++		opd2515_smmu_cb_tlbi(s, cb_off);
++		s[0xc00 / 4] = bank;
++		s[0x800 / 4] = 0x80000060U;
++		opd2515_smmu_gtlbi(s);
++		ocs = opd2515_ufs_try_nop(r, s, opd2515_ufs_dma_buf, hlos_pa, true, "cb79byp+hlos");
++		if (ocs == 0U) {
++			win_virt = opd2515_ufs_dma_buf; win_pa = hlos_pa; win_cached = true;
++		}
++	}
++	/* Mode 2..4 fallthrough or Mode 5: cb79 Stage-1 36-bit 1:1 WB-IS identity mapping */
++	if (ocs != 0U && s != NULL && (level >= 2U && level <= 5U) && hlos_pa != 0 && tbl_pa != 0) {
++		for (unsigned i = 0; i < 512U; i++) opd2515_smmu_l1[i] = 0ULL;
++		opd2515_smmu_l1[0] = (tbl_pa & ~0xfffULL) | 3ULL;
++		const uint64_t blk_attr = (1ULL << 11) | (1ULL << 10) | (3ULL << 8) | (1ULL << 6) | 1ULL;
++		for (uint64_t g = 2; g < 64; g++) {
++			opd2515_smmu_l1[g] = (g << 30) | blk_attr;
++		}
++		opd2515_dcache_civac(opd2515_smmu_l1, 4096U);
++		s[0x800 / 4] = 0U;
++		opd2515_smmu_gtlbi(s);
 +		s[cb_off / 4] = 0U;
 +		s[(0x1800U + 4U * bank) / 4] = 1U;
 +		s[(0x1000U + 4U * bank) / 4] = 0x10000U;
++		s[(cb_off + 0x20U) / 4] = (uint32_t)tbl_pa;
++		s[(cb_off + 0x24U) / 4] = (uint32_t)(tbl_pa >> 32);
++		s[(cb_off + 0x10U) / 4] = 1U | (7U << 15); /* TCR2: PASIZE=36b, SEP=7 */
++		s[(cb_off + 0x30U) / 4] = 28U | (1U << 23); /* TCR: T0SZ=28 (36b), EPD1=1, 4K */
++		s[(cb_off + 0x38U) / 4] = 0xffU; /* MAIR0: Normal WB-RWA */
++		opd2515_smmu_cb_tlbi(s, cb_off);
++		if (s[(cb_off + 0x58U) / 4] != 0) s[(cb_off + 0x58U) / 4] = s[(cb_off + 0x58U) / 4];
++		s[cb_off / 4] = 1U | (1U << 5) | (1U << 6); /* SCTLR: M | CFRE | CFIE */
 +		s[0xc00 / 4] = bank;
 +		s[0x800 / 4] = 0x80000060U;
-+		__asm__ volatile ("dsb sy" ::: "memory");
-+		printf("OPD2515 SMMU->cb%u: smr0=0x%x s2cr0=0x%x cbar=0x%x cba2r=0x%x sctlr=0x%x\n",
-+		    bank, s[0x800 / 4], s[0xc00 / 4], s[(0x1000U + 4U * bank) / 4],
-+		    s[(0x1800U + 4U * bank) / 4], s[cb_off / 4]);
-+	}
-+
-+	/* Exit Hibern8 if link is hibernating (DME_HIBERN8EXIT = 0x17) and read PA_PWRMODE (0x1571). */
-+	uint32_t uic_val = 0;
-+	uint32_t h8_rc = opd2515_ufs_uic(r, 0x17U, 0U, 0U, &uic_val);
-+	uint32_t pm_val = 0;
-+	uint32_t pm_rc = opd2515_ufs_uic(r, 0x01U, (0x1571U << 16), 0U, &pm_val);
-+	printf("OPD2515 UFS UIC: h8exit=0x%x(0x%x) pwrmode_rc=0x%x val=0x%x hcs=0x%x\n",
-+	    h8_rc, uic_val, pm_rc, pm_val, r[0x30 / 4]);
-+
-+	r[0x50 / 4] = (uint32_t)fw_list;
-+	r[0x54 / 4] = (uint32_t)(fw_list >> 32);
-+	r[0x20 / 4] = 0xffffffffU;
-+	__asm__ volatile ("dsb sy" ::: "memory");
-+	r[0x60 / 4] = 1U;
-+	__asm__ volatile ("dsb sy" ::: "memory");
-+	for (unsigned i = 0; i < 100000U && (r[0x30 / 4] & 2U) == 0; i++) delay(1);
-+
-+	uint32_t resp = 0, scsi = 0, val = 0;
-+	uint32_t ocs = opd2515_ufs_exec(r, virt, fw_list, 0x00U, 0, NULL, 0, 0, 0, 0, &resp, &scsi, &val);
-+	printf("OPD2515 UFS NOP: ocs=0x%x resp=0x%x is=0x%x hcs=0x%x dbr=0x%x rsr=0x%x\n",
-+	    ocs, resp, r[0x20 / 4], r[0x30 / 4], r[0x58 / 4], r[0x60 / 4]);
-+	if (ocs != 0U) {
-+		if (s != NULL) {
-+			printf("OPD2515 SMMU POST: gfsr=0x%x gfar=0x%x cb%u_fsr=0x%x cb%u_far=0x%x\n",
-+			    s[0x48 / 4], s[0x40 / 4], bank, s[(cb_off + 0x58U) / 4], bank, s[(cb_off + 0x60U) / 4]);
++		opd2515_smmu_gtlbi(s);
++		ocs = opd2515_ufs_try_nop(r, s, opd2515_ufs_dma_buf, hlos_pa, true, "cb79s1+hlos");
++		if (ocs == 0U) {
++			win_virt = opd2515_ufs_dma_buf; win_pa = hlos_pa; win_cached = true;
 +		}
++	}
++	/* Mode 6: S2CR TYPE=1 bypass if hardware allows it */
++	if (ocs != 0U && s != NULL && level == 6U && hlos_pa != 0 && s2cr1_byp == 0x10000U) {
++		s[0x800 / 4] = 0U;
++		opd2515_smmu_gtlbi(s);
++		s[0xc00 / 4] = 0x10000U;
++		s[0x800 / 4] = 0x80000060U;
++		opd2515_smmu_gtlbi(s);
++		ocs = opd2515_ufs_try_nop(r, s, opd2515_ufs_dma_buf, hlos_pa, true, "s2crbyp+hlos");
++		if (ocs == 0U) {
++			win_virt = opd2515_ufs_dma_buf; win_pa = hlos_pa; win_cached = true;
++		}
++	}
++	if (ocs != 0U || win_virt == NULL) {
 +		return;
 +	}
 +
++	uint32_t resp = 0, scsi = 0, val = 0;
 +	uint32_t pwr0 = 0, pwr1 = 0;
-+	ocs = opd2515_ufs_exec(r, virt, fw_list, 0x16U, 0, NULL, 0, 0x03U, 0x02U, 0, &resp, &scsi, &pwr0);
++	ocs = opd2515_ufs_exec(r, win_virt, win_pa, win_cached, 0x16U, 0, NULL, 0, 0x03U, 0x02U, 0, &resp, &scsi, &pwr0);
 +	printf("OPD2515 UFS PWR0: ocs=0x%x resp=0x%x mode=0x%x\n", ocs, resp, pwr0);
 +	if (pwr0 != 0x11U) {
 +		const uint8_t ssu[6] = { 0x1b, 0, 0, 0, 0x10, 0 };
-+		ocs = opd2515_ufs_exec(r, virt, fw_list, 0x01U, 0xd0U, ssu, 6, 0, 0, 0, &resp, &scsi, &val);
++		ocs = opd2515_ufs_exec(r, win_virt, win_pa, win_cached, 0x01U, 0xd0U, ssu, 6, 0, 0, 0, &resp, &scsi, &val);
 +		delay(50000);
-+		opd2515_ufs_exec(r, virt, fw_list, 0x16U, 0, NULL, 0, 0x03U, 0x02U, 0, &resp, &scsi, &pwr1);
++		opd2515_ufs_exec(r, win_virt, win_pa, win_cached, 0x16U, 0, NULL, 0, 0x03U, 0x02U, 0, &resp, &scsi, &pwr1);
 +		printf("OPD2515 UFS WAKE: ssu_ocs=0x%x scsi=0x%x mode=0x%x\n", ocs, scsi, pwr1);
 +	}
 +
 +	const uint8_t inq[6] = { 0x12, 0, 0, 0, 36, 0 };
-+	ocs = opd2515_ufs_exec(r, virt, fw_list, 0x01U, 0, inq, 6, 0, 0, 36, &resp, &scsi, &val);
++	ocs = opd2515_ufs_exec(r, win_virt, win_pa, win_cached, 0x01U, 0, inq, 6, 0, 0, 36, &resp, &scsi, &val);
 +	char model[25];
 +	for (int i = 0; i < 24; i++) {
-+		uint8_t ch = virt[8192 + 8 + i];
++		uint8_t ch = win_virt[8192 + 8 + i];
 +		model[i] = (ch >= 0x20 && ch <= 0x7e) ? (char)ch : ' ';
 +	}
 +	model[24] = '\0';
 +	printf("OPD2515 UFS INQ: ocs=0x%x scsi=0x%x id=[%s]\n", ocs, scsi, model);
 +
 +	const uint8_t rc16[16] = { 0x9e, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0 };
-+	ocs = opd2515_ufs_exec(r, virt, fw_list, 0x01U, 0, rc16, 16, 0, 0, 32, &resp, &scsi, &val);
-+	uint64_t last_lba = ((uint64_t)opd2515_get_be32(virt + 8192) << 32) | opd2515_get_be32(virt + 8196);
-+	uint32_t blk_sz = opd2515_get_be32(virt + 8200);
++	ocs = opd2515_ufs_exec(r, win_virt, win_pa, win_cached, 0x01U, 0, rc16, 16, 0, 0, 32, &resp, &scsi, &val);
++	uint64_t last_lba = ((uint64_t)opd2515_get_be32(win_virt + 8192) << 32) | opd2515_get_be32(win_virt + 8196);
++	uint32_t blk_sz = opd2515_get_be32(win_virt + 8200);
 +	printf("OPD2515 UFS CAP16: ocs=0x%x scsi=0x%x last_lba=%llu blk=%u\n",
 +	    ocs, scsi, (unsigned long long)last_lba, blk_sz);
 +
 +	const uint8_t rd1[10] = { 0x28, 0, 0, 0, 0, 1, 0, 0, 1, 0 };
-+	ocs = opd2515_ufs_exec(r, virt, fw_list, 0x01U, 0, rd1, 10, 0, 0, 4096, &resp, &scsi, &val);
++	ocs = opd2515_ufs_exec(r, win_virt, win_pa, win_cached, 0x01U, 0, rd1, 10, 0, 0, 4096, &resp, &scsi, &val);
 +	char sig[9];
 +	for (int i = 0; i < 8; i++) {
-+		uint8_t ch = virt[8192 + i];
++		uint8_t ch = win_virt[8192 + i];
 +		sig[i] = (ch >= 0x20 && ch <= 0x7e) ? (char)ch : '.';
 +	}
 +	sig[8] = '\0';
-+	uint64_t part_lba = opd2515_get_le64(virt + 8192 + 72);
-+	uint32_t nparts = opd2515_get_le32(virt + 8192 + 80);
-+	uint32_t entsz = opd2515_get_le32(virt + 8192 + 84);
++	uint64_t part_lba = opd2515_get_le64(win_virt + 8192 + 72);
++	uint32_t nparts = opd2515_get_le32(win_virt + 8192 + 80);
++	uint32_t entsz = opd2515_get_le32(win_virt + 8192 + 84);
 +	printf("OPD2515 UFS GPT: ocs=0x%x scsi=0x%x sig=[%s] part_lba=%llu n=%u sz=%u\n",
 +	    ocs, scsi, sig, (unsigned long long)part_lba, nparts, entsz);
 +}
