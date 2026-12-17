@@ -366,7 +366,24 @@ run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'or
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
      OUT / 'KeyStoreProbe.o', keyevents_late])
 
+sources = [
+    ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
+    ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
+    ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp',
+    ROOT / 'drivers/GopFramebuffer/NativeGOPWire.h',
+    ROOT / 'drivers/GopFramebuffer/NativeHalfCodes.h',
+    ROOT / 'drivers/GopFramebuffer/NativeLatchSchedule.h',
+    ROOT / 'drivers/GopFramebuffer/NativeScanReturn.h',
+    ROOT / 'drivers/GopFramebuffer/NativeSnapshotPin.h',
+    ROOT / 'drivers/GopFramebuffer/NativeTimedPresent.h',
+    source,
+    ROOT / 'scripts' / ABI_PATH.name,
+    keystore_source,
+    ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
+]
+
 (OUT / 'build-report.json').write_text(json.dumps(dict(
+    source_sha256={str(p.relative_to(ROOT)): sha(p) for p in sources},
     generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
     kernelcache_sha256=abi['kernelcache_sha256'],
     compiled_object_sha256=sha(obj),
