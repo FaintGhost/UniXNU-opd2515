@@ -19,9 +19,9 @@ if [ -z "$SEED" ]; then
   echo "error: set UNIXNU_UNIQUE_CHIP_ID=<8-hex-digits> in your local environment (never commit it)" >&2
   exit 1
 fi
-DEFAULT_ARGS="-v serial=3 debug=0x14e smp=1 armcpu-self-ipi=1 use_contiguous_hint=0 kt_fixed_zones=120 -no_slto_panic disable-watchdogd=1 lite=1 native-source-storage=1 native-ufs-root=1 data-persist=2 offline-mobile-graphics-load=1 offline-mobile-graphics-client=1 offline-legacy-register=1 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-cpu-present=1 offline-legacy-phase=4 offline-key-events=1 aks=1 aks-sls=3"
+DEFAULT_ARGS="-v serial=3 debug=0x14e smp=1 armcpu-self-ipi=1 use_contiguous_hint=0 kt_fixed_zones=120 -no_slto_panic disable-watchdogd=1 lite=1 native-source-storage=1 native-ufs-root=1 native-ufs-diagnostics=1 data-persist=2 offline-mobile-graphics-load=1 offline-legacy-register=1 offline-legacy-gop=1 offline-legacy-unit-scale=2 offline-legacy-pm=1 offline-legacy-validate=1 offline-legacy-transfer=1 offline-legacy-cpu-present=1 offline-legacy-phase=4 offline-key-events=1 aks=1 aks-sls=3"
 KERNEL_ARGS=${UNIXNU_KERNEL_ARGS:-"$DEFAULT_ARGS"}
-PROBE_MODE=${UNIXNU_PROBE_MODE:-"panic-screen"} # panic-screen | stage3-reset | none
+PROBE_MODE=${UNIXNU_PROBE_MODE:-"none"} # none | panic-screen | stage3-reset
 
 if [ ! -f "$KERNEL" ]; then
   echo "error: kernel.macho not found at $KERNEL" >&2
@@ -81,17 +81,14 @@ if [ "$PROBE_MODE" = "panic-screen" ]; then
   CCC_OVERRIDE_OPTIONS="$CLANG_OPT" UNIXNU_UEFI="$UEFI_FONT" \
     python3 "$UNIXNU/scripts/patch-xnu-entry-probe.py" \
     "$STAGE_KERNEL" --panic-screen --no-reset
-  UNIXNU_XNU_ARCH=arm64e UNIXNU_IOS_VERSION=27.0 \
-    python3 "$UNIXNU/scripts/seal-source-crypto-kernel.py" \
-    "$STAGE_KERNEL" --kernel-args "$KERNEL_ARGS"
 elif [ "$PROBE_MODE" = "stage3-reset" ]; then
   CCC_OVERRIDE_OPTIONS="$CLANG_OPT" UNIXNU_UEFI="$UEFI_FONT" \
     python3 "$UNIXNU/scripts/patch-xnu-entry-probe.py" \
     "$STAGE_KERNEL" --panic-screen --reset-delay 6
-  UNIXNU_XNU_ARCH=arm64e UNIXNU_IOS_VERSION=27.0 \
-    python3 "$UNIXNU/scripts/seal-source-crypto-kernel.py" \
-    "$STAGE_KERNEL" --kernel-args "$KERNEL_ARGS"
 fi
+UNIXNU_XNU_ARCH=arm64e UNIXNU_IOS_VERSION=27.0 \
+  python3 "$UNIXNU/scripts/seal-source-crypto-kernel.py" \
+  "$STAGE_KERNEL" --kernel-args "$KERNEL_ARGS"
 
 echo "== 5. Generating unixnu.toml"
 MENU_TOML="$DEV/out/unixnu-ipados27.toml"
