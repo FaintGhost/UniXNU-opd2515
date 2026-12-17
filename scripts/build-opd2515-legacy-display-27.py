@@ -343,6 +343,9 @@ extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_regist
 extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_arm_display_watch(uint32_t, uint32_t, uint32_t, bool) {}
 extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_disarm_display_watch(void) {}
 extern "C" __attribute__((weak, visibility("hidden"))) void sheng_backlight_display(bool) {}
+''' + f'''extern "C" __attribute__((weak, visibility("hidden"))) const unsigned native_legacy_request_layout[6] = {{
+    {R['rect0']}, {R['rect1']}, {R['masks']}, {R['options']}, {R['dims']}, {R['surfaces']}
+}};
 ''')
 compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 
