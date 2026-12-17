@@ -1,0 +1,101 @@
+name: Build iPadOS 27 Data Seed (22 GiB)
+
+on:
+  workflow_dispatch:
+    inputs:
+      gib:
+        description: "APFS Data container size in GiB (fits 40.25 GiB p18 unixnu_ipados)"
+        type: string
+        default: "22"
+      core_ref:
+        description: "UniXNU/UniXNU commit SHA"
+        type: string
+        default: "46e733132a52b16fb92f12802cfbe244814e6f2b"
+
+permissions:
+  contents: read
+
+jobs:
+  build-seed:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Install ipsw tool
+        run: brew install blacktop/tap/ipsw
+
+      - name: Extract OS.dmg from iPadOS 27.0.1 (24A446) IPSW and build 22 GiB APFS Data seed
+        run: |
+          set -euo pipefail
+          WORK=/tmp/ipados27-seed
+          mkdir -p "$WORK"
+          IPSW_URL="https://updates.cdn-apple.com/2026FallFCS/6074e110-d48d-40c2-b0e8-b611520941a3/iPad17,1,iPad17,2,iPad17,3,iPad17,4_27.0.1_24A446_Restore.ipsw"
+          echo "== Downloading OS AEA from Apple CDN (remote zip range read)..."
+          ipsw extract --remote --dmg fs --output "$WORK" "$IPSW_URL"
+          ls -la "$WORK"
+          AEA=$(find "$WORK" -name '*.dmg.aea' | head -n 1)
+          echo "== Decrypting AEA: $AEA"
+          ipsw fw aea --output "$WORK" "$AEA"
+          DMG=$(find "$WORK" -name '*.dmg' ! -name '*.aea' | head -n 1)
+          echo "== Mounting OS DMG read-only: $DMG"
+          MNT="$WORK/os-mnt"
+          mkdir -p "$MNT"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DMG"
+          trap 'hdiutil detach "$MNT" || true' EXIT
+
+          OUT="$WORK/scratch-data-ipados27-${{ inputs.gib }}g.img"
+          python3 UniXNU/scripts/make-data-seed.py "$MNT" "$OUT" --gib "${{ inputs.gib }}" --build 24A446 --skip-setup
+
+          echo "== Inspecting APFS Volume UUID of packed Data seed..."
+          python3 - "$OUT" "$WORK/metadata.json" <<'PY'
+          import hashlib, json, plistlib, subprocess, sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, str(Path('UniXNU/drivers/DarwinBoot/Test').resolve()))
+          import packed_ramdisk
+          seed = Path(sys.argv[1])
+          meta_out = Path(sys.argv[2])
+          with tempfile.TemporaryDirectory() as td:
+              raw = Path(td) / 'data.raw'
+              packed_ramdisk.unpack(seed, raw)
+              att = plistlib.loads(subprocess.check_output(['hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage', '-nomount', '-plist', str(raw)]))
+              devs = [e['dev-entry'] for e in att['system-entities']]
+              try:
+                  apfs = plistlib.loads(subprocess.check_output(['diskutil', 'apfs', 'list', '-plist']))
+                  vol_uuid = None
+                  cont_uuid = None
+                  for c in apfs.get('Containers', []):
+                      if any(s.get('DeviceIdentifier') in [d.removeprefix('/dev/') for d in devs] for s in c.get('PhysicalStores', [])):
+                          cont_uuid = c.get('ContainerUUID')
+                          for v in c.get('Volumes', []):
+                              if v.get('Name') == 'Data':
+                                  vol_uuid = v.get('APFSVolumeUUID')
+                  info = {
+                      'file': seed.name,
+                      'bytes': seed.stat().st_size,
+                      'sha256': hashlib.sha256(seed.read_bytes()).hexdigest(),
+                      'container_uuid': cont_uuid,
+                      'data_volume_uuid': vol_uuid,
+                  }
+                  meta_out.write_text(json.dumps(info, indent=2) + '\n')
+                  print(json.dumps(info, indent=2))
+                  if not vol_uuid:
+                      raise SystemExit('ERROR: Data APFS volume UUID not found')
+              finally:
+                  subprocess.run(['hdiutil', 'detach', devs[0]], check=False)
+          PY
+          mkdir -p artifacts
+          cp "$OUT" "$WORK/metadata.json" artifacts/
+
+      - name: Upload iPadOS 27 Data seed artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipados27-data-seed-${{ inputs.gib }}g
+          retention-days: 7
+          path: artifacts/
