@@ -63,7 +63,12 @@ jobs:
           meta_out = Path(sys.argv[2])
           with tempfile.TemporaryDirectory() as td:
               raw = Path(td) / 'data.raw'
-              packed_ramdisk.unpack(seed, raw)
+              logical, extents = packed_ramdisk.regions(seed.read_bytes())
+              with open(raw, 'wb') as f:
+                  f.truncate(logical)
+                  for off, data in extents:
+                      f.seek(off)
+                      f.write(data)
               att = plistlib.loads(subprocess.check_output(['hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage', '-nomount', '-plist', str(raw)]))
               devs = [e['dev-entry'] for e in att['system-entities']]
               try:
