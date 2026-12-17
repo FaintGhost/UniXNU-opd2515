@@ -1,6 +1,6 @@
 --- a/osfmk/arm64/machine_routines.c
 +++ b/osfmk/arm64/machine_routines.c
-@@ -3406,3 +3406,433 @@
+@@ -3406,3 +3406,456 @@
  	return false;
  }
  #endif /* DEVELOPMENT || DEBUG || CONFIG_DTRACE || CONFIG_CSR_FROM_DT */
@@ -199,6 +199,10 @@
 +	uint32_t gfsr = s ? s[0x48 / 4] : 0;
 +	printf("OPD2515 UFS [%s]: pa=0x%llx ocs=0x%x resp=0x%x is=0x%x dbr=0x%x gfsr=0x%x cb0f=0x%x cb79f=0x%x\n",
 +	    tag, (unsigned long long)phys, ocs, resp, r[0x20 / 4], r[0x58 / 4], gfsr, cb0_fsr, cb79_fsr);
++	if (ocs != 0U) {
++		printf("OPD2515 UFS [%s] ERR: w2=0x%x uec=%x/%x/%x/%x/%x hcs=0x%x\n",
++		    tag, w[2], r[0x38 / 4], r[0x3c / 4], r[0x40 / 4], r[0x44 / 4], r[0x48 / 4], r[0x30 / 4]);
++	}
 +	return ocs;
 +}
 +
@@ -215,7 +219,7 @@
 +	uint32_t isr = r[0x20 / 4], hcs = r[0x30 / 4], hce = r[0x34 / 4];
 +	uint32_t utrlba = r[0x50 / 4], utrlbau = r[0x54 / 4];
 +	uint32_t dbr = r[0x58 / 4], rsr = r[0x60 / 4], cfg = r[0x300 / 4];
-+	uint32_t cfg1 = r[0x118 / 4], hwv = r[0x120 / 4];
++	uint32_t cfg1 = r[0xdc / 4], hwv = r[0xe4 / 4];
 +	printf("OPD2515 UFS: ver=0x%x cap=0x%x hce=0x%x hcs=0x%x cfg=0x%x cfg1=0x%x hwv=0x%x\n",
 +	    ver, cap, hce, hcs, cfg, cfg1, hwv);
 +	printf("OPD2515 UFS: is=0x%x utrlba=0x%08x%08x dbr=0x%x rsr=0x%x uec=%x/%x/%x/%x/%x\n",
@@ -269,13 +273,28 @@
 +	r[0x18 / 4] = 0U; /* disable auto-hibern8 during probe */
 +	__asm__ volatile ("dsb sy" ::: "memory");
 +
-+	uint32_t pm_val = 0, txg_val = 0, rxg_val = 0, h8_arg = 0;
-+	uint32_t h8_rc = opd2515_ufs_uic(r, 0x17U, 0U, 0U, &h8_arg);
++	uint32_t pm_val = 0, txg_val = 0, rxg_val = 0, peer_val = 0, h8_arg = 0;
++	r[0x20 / 4] = 0x420U; /* clear UCCS + UHXS */
++	__asm__ volatile ("dsb sy" ::: "memory");
++	/* 0x18 = UIC_CMD_DME_HIBER_EXIT (0x17 was HIBER_ENTER!) */
++	uint32_t h8_rc = opd2515_ufs_uic(r, 0x18U, 0U, 0U, &h8_arg);
++	uint32_t uhxs = 0;
++	if (h8_rc == 0U) {
++		for (unsigned i = 0; i < 50000U; i++) {
++			if (r[0x20 / 4] & 0x20U) {
++				uhxs = 1U;
++				r[0x20 / 4] = 0x20U;
++				break;
++			}
++			delay(1);
++		}
++	}
 +	uint32_t pm_rc = opd2515_ufs_uic(r, 0x01U, (0x1571U << 16), 0U, &pm_val);
-+	uint32_t txg_rc = opd2515_ufs_uic(r, 0x01U, (0x1568U << 16), 0U, &txg_val);
-+	uint32_t rxg_rc = opd2515_ufs_uic(r, 0x01U, (0x1587U << 16), 0U, &rxg_val);
-+	printf("OPD2515 UFS UIC: h8=0x%x pwr=0x%x(0x%x) txg=0x%x(0x%x) rxg=0x%x(0x%x) hcs=0x%x\n",
-+	    h8_rc, pm_rc, pm_val, txg_rc, txg_val, rxg_rc, rxg_val, r[0x30 / 4]);
++	(void)opd2515_ufs_uic(r, 0x01U, (0x1568U << 16), 0U, &txg_val);
++	(void)opd2515_ufs_uic(r, 0x01U, (0x1587U << 16), 0U, &rxg_val);
++	uint32_t peer_rc = opd2515_ufs_uic(r, 0x03U, (0x1571U << 16), 0U, &peer_val);
++	printf("OPD2515 UFS UIC: h8exit=0x%x(uhxs=%u) pwr=0x%x(0x%x) peer=0x%x(0x%x) g=%u/%u hcs=0x%x\n",
++	    h8_rc, uhxs, pm_rc, pm_val, peer_rc, peer_val, txg_val, rxg_val, r[0x30 / 4]);
 +
 +	volatile uint8_t *win_virt = NULL;
 +	uint64_t win_pa = 0;
@@ -404,6 +423,10 @@
 +	uint32_t entsz = opd2515_get_le32(win_virt + 8192 + 84);
 +	printf("OPD2515 UFS GPT: ocs=0x%x scsi=0x%x sig=[%s] part_lba=%llu n=%u sz=%u\n",
 +	    ocs, scsi, sig, (unsigned long long)part_lba, nparts, entsz);
++
++	if (win_pa == fw_list && hlos_pa != 0) {
++		(void)opd2515_ufs_try_nop(r, s, opd2515_ufs_dma_buf, hlos_pa, true, "post-cb0+hlos");
++	}
 +}
 +
 +void opd2515_report_smp_status(void);
