@@ -63,7 +63,7 @@ archives = [
   "component:ArmCpu",
   "build-libpthread-kernel.py",
   "component:ShengUfs",
-  "build-opd2515-source-storage.py --policy-dir scripts/policies/ipados-27.0.1-24A446",
+  "build-sheng-source-storage.py --policy-dir scripts/policies/ipados-27.0.1-24A446",
   "component:RamBlock",
   "component:AppleKeyStoreState",
   "build-opd2515-legacy-display-27.py",
