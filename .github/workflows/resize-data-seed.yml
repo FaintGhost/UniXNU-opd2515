@@ -35,6 +35,7 @@ jobs:
           repository: UniXNU/UniXNU
           ref: ${{ inputs.core_ref }}
           path: UniXNU
+          submodules: recursive
 
       - name: Clone release repository
         run: |
