@@ -1,0 +1,160 @@
+name: Resize DBRDISK1 APFS Data seed
+
+on:
+  workflow_dispatch:
+    inputs:
+      gib:
+        description: "Target APFS container size in GiB (e.g. 56 for 256 GB OPD2515)"
+        type: string
+        default: "56"
+      source_repo:
+        description: "GitHub repository containing releases/opd2515-macos-27.3-boot.img.zst"
+        type: string
+        default: "GuangYiDing/OPPO-Pad-Mini-macOS-Release"
+      core_ref:
+        description: "UniXNU/UniXNU commit for packed_ramdisk.py"
+        type: string
+        default: "46e733132a52b16fb92f12802cfbe244814e6f2b"
+      runner:
+        description: "macOS runner image"
+        type: choice
+        options: ["macos-26", "macos-15"]
+        default: "macos-15"
+
+permissions:
+  contents: read
+
+jobs:
+  resize:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out UniXNU core (for packed_ramdisk.py)
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.core_ref }}
+          path: UniXNU
+
+      - name: Clone release repository
+        run: |
+          git clone --depth 1 "https://github.com/${{ inputs.source_repo }}.git" release-repo
+
+      - name: Install zstd and mtools
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install zstd mtools
+
+      - name: Extract and resize DBRDISK1 APFS Data seed
+        env:
+          TARGET_GIB: ${{ inputs.gib }}
+        run: |
+          set -euo pipefail
+          mkdir -p out work
+          zstd -d -f release-repo/releases/opd2515-macos-27.3-boot.img.zst -o work/boot.img
+          python3 release-repo/scripts/extract_esp_kit.py work/boot.img --out work/esp
+          cp work/esp/EFI_TREE/EFI/UniXNU/Payloads/scratch-data.img work/base.dbr
+
+          python3 - <<'PY'
+          import json, os, plistlib, re, subprocess, sys, time, uuid
+          from pathlib import Path
+          sys.path.insert(0, 'UniXNU/drivers/DarwinBoot/Test')
+          import packed_ramdisk
+
+          GIB = 1024 ** 3
+          gib = int(os.environ['TARGET_GIB'])
+          target = gib * GIB
+          base = Path('work/base.dbr')
+          out_path = Path(f'out/scratch-data-{gib}g.img')
+
+          blob = base.read_bytes()
+          logical, extents = packed_ramdisk.regions(blob)
+          print(f'Input DBRDISK1: logical={logical // GIB} GiB ({logical} B), packed={len(blob)} B, extents={len(extents)}', flush=True)
+
+          raw = Path('work/seed.raw')
+          with raw.open('wb') as f:
+              f.truncate(max(logical, target))
+              for off, data in extents:
+                  f.seek(off)
+                  f.write(data)
+
+          hdr = raw.open('rb').read(4096)
+          assert hdr[32:36] == b'NXSB', 'Input is not a raw APFS container (missing NXSB)'
+          cuuid = str(uuid.UUID(bytes=hdr[72:88]))
+          print(f'Original APFS container UUID: {cuuid}', flush=True)
+
+          def run(*cmd):
+              r = subprocess.run(cmd, capture_output=True, text=True)
+              if r.returncode != 0:
+                  print(r.stdout)
+                  print(r.stderr, file=sys.stderr)
+                  r.check_returncode()
+              return r.stdout
+
+          attached = plistlib.loads(run('hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage',
+                                        '-nomount', '-nobrowse', '-plist', str(raw)).encode())
+          ents = attached.get('system-entities', [])
+          print('Attached entities:', ents, flush=True)
+          phys = [e['dev-entry'].removeprefix('/dev/') for e in ents if re.fullmatch(r'/dev/disk\d+', e.get('dev-entry', '')) and e.get('content-hint', '').upper() != 'EF57347C-0000-11AA-AA11-00306543ECAC']
+          cont = [e['dev-entry'].removeprefix('/dev/') for e in ents if re.fullmatch(r'/dev/disk\d+', e.get('dev-entry', '')) and e.get('content-hint', '').upper() == 'EF57347C-0000-11AA-AA11-00306543ECAC']
+          store = phys[0]
+          container = cont[0] if cont else None
+
+          try:
+              if not container:
+                  for _ in range(40):
+                      lst = plistlib.loads(run('diskutil', 'apfs', 'list', '-plist', store).encode())
+                      for c in lst.get('Containers', []):
+                          if any(p.get('DeviceIdentifier') == store for p in c.get('PhysicalStores', [])):
+                              container = c['ContainerReference']
+                              break
+                      if container:
+                          break
+                      time.sleep(0.5)
+              assert container, f'No APFS container found for {store}'
+              print(f'Resizing APFS container {container} (store {store}) to exact {target}B ({gib} GiB)...', flush=True)
+              print(run('diskutil', 'apfs', 'resizeContainer', container, f'{target}B'), flush=True)
+              print(run('fsck_apfs', '-n', '-x', f'/dev/r{store}'), flush=True)
+          finally:
+              subprocess.run(['hdiutil', 'detach', store, '-force'], check=True)
+
+          hdr2 = raw.open('rb').read(4096)
+          assert hdr2[32:36] == b'NXSB', 'Resized image missing NXSB'
+          cuuid2 = str(uuid.UUID(bytes=hdr2[72:88]))
+          assert cuuid2 == cuuid, f'UUID changed: {cuuid} -> {cuuid2}'
+          bsz = int.from_bytes(hdr2[36:40], 'little')
+          blks = int.from_bytes(hdr2[40:48], 'little')
+          actual = bsz * blks
+          print(f'Resized APFS container: block_size={bsz} blocks={blks} bytes={actual} ({actual / GIB:.3f} GiB)', flush=True)
+          assert bsz == 4096 and actual <= target and actual >= target - 64 * 1024 * 1024, f'Unexpected container size {actual}'
+          os.truncate(raw, actual)
+
+          meta = packed_ramdisk.pack(raw, out_path)
+          info, _ = packed_ramdisk.inspect(out_path)
+          report = {'source_gib': logical // GIB, 'target_gib': gib, 'container_uuid': cuuid2, 'container_bytes': actual, 'packed': meta, 'inspect': info}
+          Path(f'out/scratch-data-{gib}g.json').write_text(json.dumps(report, indent=2) + '\n')
+          print(json.dumps(report, indent=2), flush=True)
+
+          # Re-verify packed artifact unpacks cleanly and passes fsck_apfs -n
+          verify_raw = Path('work/verify.raw')
+          v_log, v_ext = packed_ramdisk.regions(out_path.read_bytes())
+          with verify_raw.open('wb') as f:
+              f.truncate(v_log)
+              for off, data in v_ext:
+                  f.seek(off)
+                  f.write(data)
+          att2 = plistlib.loads(run('hdiutil', 'attach', '-imagekey', 'diskimage-class=CRawDiskImage',
+                                    '-readonly', '-nomount', '-nobrowse', '-plist', str(verify_raw)).encode())
+          v_store = [e['dev-entry'].removeprefix('/dev/') for e in att2.get('system-entities', []) if re.fullmatch(r'/dev/disk\d+', e.get('dev-entry', '')) and e.get('content-hint', '').upper() != 'EF57347C-0000-11AA-AA11-00306543ECAC'][0]
+          try:
+              print('Re-verifying packed DBRDISK1 with fsck_apfs -n...', flush=True)
+              print(run('fsck_apfs', '-n', f'/dev/r{v_store}'), flush=True)
+          finally:
+              subprocess.run(['hdiutil', 'detach', v_store, '-force'], check=True)
+          PY
+
+      - name: Upload resized DBRDISK1 seed artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: scratch-data-${{ inputs.gib }}g
+          path: out/
+          retention-days: 7
