@@ -163,66 +163,71 @@ evidence = [
 [[area]]
 id = "storage"
 status = "implemented"
-components = []
-paths = ["board.toml", "patches/xnu-12377/opd2515-smp-report.patch", "docs/evidence/live-hardware-inventory.txt", "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", "docs/evidence/xnu-ipados27-smp8-online-all8-cores.jpg"]
+components = ["ShengUfs", "RamBlock", "VirtioMmioBlock", "VerifiedRoot"]
+paths = ["board.toml", "drivers/ShengUfs/**", "package/SourceStorage.cpp", "package/SourceRootPolicies.cpp", "package/SourceRootBinding.cpp", "scripts/build-opd2515-source-storage.py", "scripts/policies/ipados-27.0.1-24A446/**", "patches/xnu-12377/opd2515-smp-report.patch", "docs/evidence/live-hardware-inventory.txt", "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", "docs/evidence/xnu-ipados27-ufs-gpt-readonly-pass.jpg"]
 inputs = [
   "UFS host controller /soc/ufshc@1d84000 (UFSHCI 4.0, ICE 0x1d88000, MCQ 0x1da0000, SPI 265), PHY /soc/ufsphy_mem@1d80000 (qcom,ufs-phy-qmp-v4-canoe), APPS SMMU 0x15000000 (SID 0x60, 36-bit IOVA, dma-coherent).",
-  "256 GiB UFS userdata (/dev/block/sda15): 4096-byte sectors, first_lba = 4379372, last_lba = 61853690 (~219.25 GiB).",
+  "Dedicated Triple-Boot iPadOS partition p18 unixnu_ipados (/dev/block/sda18): 4096-byte sectors, first_lba = 51302912, last_lba = 61853439 (40.25 GiB).",
+  "Owner-signed VerifiedRoot headers and SHNGROOT v2 image for iPadOS 27.0.1 (24A446) OS + SystemOS.",
 ]
 configuration = [
-  "board.toml [userdata] records exact 4K LBA bounds for this 256 GiB unit; opt-in read-only probe (`opd-ufs-probe=1/2`) inspects UFS and SMMU without writing to disk.",
+  "drivers/ShengUfs adapts ShengUfs for SM8845P: RootLayout.h locks exclusively to GPT partition unixnu_ipados, SmmuTakeover.h adopts firmware VA64 bypass on SMR[0]->cb0 without triggering SBFES, and NativeUfs.cpp issues DME_HIBER_EXIT (0x18) + IS.UHXS wait before starting UTP transfers.",
+  "board.toml [userdata] records p18 unixnu_ipados 4K LBA bounds (51302912..61853439) and enables native-source-storage=1 native-ufs-root=1 data-persist=2.",
 ]
 procedure = [
-  "Run read-only `opd-ufs-probe=1` to confirm UEFI UFS/SMMU handoff state, then `opd-ufs-probe=2` with SMMU VA64 bypass takeover to verify NOP OUT, INQUIRY, READ CAPACITY (16), and LUN 0 LBA 1 GPT read.",
-  "Adapt ShengUfs for SM8845P once read-only SCSI/GPT verification passes.",
+  "Verify read-only UFS 4.0 Hibern8 exit, NOP OUT, START STOP UNIT wake, INQUIRY, READ CAPACITY (16), LBA 1 GPT read, and 36-bit HLOS DMA on hardware.",
+  "Build arm64e XNU with SM8845P ShengUfs + SourceStorage + RamBlock + VerifiedRoot policies and verify APFS OS/SystemOS/Data mount from p18 unixnu_ipados.",
 ]
 findings = [
-  "This 256 GiB unit's userdata starts at 4K LBA 4379372 and ends at 61853690; never reuse LBA geometry from 512 GiB OPD2515 units.",
-  "Device-verified UFS handoff (`opd-ufs-probe=1`): `ver=0x400 cap=0xd5c7031f mcqcap=0x20e0071f hce=0x1 hcs=0x10f cfg=0x0 utrlba=0x00000000d48d7000 dbr=0x0 rsr=0x1` — UEFI leaves SM8845P UFS 4.0 in Legacy SDB mode (`MCQE=0`), matching ShengUfs's firmware-adoption model.",
-  "Device-verified APPS SMMU handoff: `idr0=0x4c017e80 idr1=0x60000050 idr2=0x5211` (80 context banks, 128 global pages, 36-bit IAS/OAS, AArch64 4K Stage-1), `SMMU[0]: smr=0x80000060 s2cr=0x00000000` with `cb0(cbar=0x1f000 cba2r=0x1 sctlr=0xa9f00e0)`.",
-  "First `opd-ufs-probe=2` NOP OUT without SMMU bank takeover timed out (`ocs=0xfe`) on firmware cb0; adding clean top-bank VA64 SMMU takeover + fault/Hibern8 diagnostics next.",
+  "Device-verified UFS 4.0 HS-G5 handoff (commit 3672243): UEFI leaves UFSHCI 4.0 in Legacy SDB mode with UniPro Hibern8 active and APPS SMMU SMR[0]=0x80000060 -> cb0 (CBAR=0x1f000, CBA2R=1 VA64, SCTLR=0x0a9f00e0 M=0 bypass).",
+  "Device-verified read-only SCSI & 36-bit HLOS DMA (commit 3672243): DME_HIBER_EXIT (0x18) + IS.UHXS (0x20) cleanly woke HS-G5 (`h8exit=0x0(uhxs=1) g=5/5`), START STOP UNIT woke SAMSUNG KLUEG4RHKF-F0H1 from mode=0x33 to 0x11, CAP16 returned last_lba=61853695 blk=4096, LBA 1 read `EFI PART`, and 36-bit HLOS DRAM DMA at pa=0x8c4969000 succeeded with ocs=0x0, is=0x0, gfsr=0x0.",
+  "Moving SMR[0] from cb0 to cb79 without global SMMU TLBIALLNSNH caused SBFES (0x20000); adopting firmware's clean VA64 bypass cb0 avoids SBFES entirely.",
 ]
 completion = [
-  "XNU UFS driver initializes ufshc@1d84000, reads GPT cleanly, and mounts the configured iPadOS root volume without corrupting unrelated partitions.",
+  "XNU UFS driver initializes ufshc@1d84000, reads GPT cleanly, and mounts the configured iPadOS root volume from p18 unixnu_ipados without touching Android or macOS partitions.",
 ]
 limits = [
-  "UFS and APPS SMMU register handoff state is device-verified; DMA/SCSI/GPT block read and full ShengUfs root mount remain in progress.",
+  "Read-only UFS 4.0 HS-G5 SCSI/GPT/36-bit HLOS DMA is device-verified; full ShengUfs + SourceStorage APFS root/SystemOS/Data mount is built and awaiting first hardware boot test.",
 ]
 next_action = [
-  "Verify read-only NOP OUT, INQUIRY, READ CAPACITY (16), and LBA 1 GPT read with SMMU top-bank VA64 bypass takeover.",
+  "Boot the Stage 6b/7 kernel with root-policies.bin and the 22 GiB iPadOS Data seed to verify APFS root mount and launchd startup.",
 ]
 evidence = [
   { kind = "device", reference = "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "d0bc56676deb229928931fbaa9f84226420d38db", result = "Read-only probe confirmed UFSHCI 4.0 Legacy SDB handoff (ver=0x400, hce=1, hcs=0x10f, cfg=0, utrlba=0xd48d7000) and APPS SMMU 0x15000000 geometry (idr1=0x60000050, idr2=0x5211, SMR[0]=0x80000060)." },
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-ufs-gpt-readonly-pass.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "36722434f41eb2743e2c70c44cf8d009905d7543", result = "Device-verified UFSHCI 4.0 HS-G5 Hibern8 exit, NOP OUT, SSU wake (0x33->0x11), INQUIRY (SAMSUNG KLUEG4RHKF-F0H1), CAP16 (last_lba=61853695, blk=4096), LBA 1 GPT read (EFI PART), and 36-bit HLOS DRAM DMA (pa=0x8c4969000, ocs=0x0, gfsr=0x0)." },
 ]
 
 [[area]]
 id = "display"
-status = "planned"
-components = []
-paths = ["dts/opd2515.dts", "board.toml", "docs/evidence/live-hardware-inventory.txt"]
+status = "implemented"
+components = ["GopFramebuffer"]
+paths = ["dts/opd2515.dts", "board.toml", "package/LegacyDisplayProbe.cpp", "scripts/build-opd2515-legacy-display-27.py", "scripts/legacy-display-24A446.json", "docs/evidence/live-hardware-inventory.txt"]
 inputs = [
   "BOE XN254_P_D_A0040 DSC command-mode panel (1680x2520, 420 dpi).",
   "cont_splash_region framebuffer at 0xFC800000 + 0x2B00000 (32 bpp, 6720-byte stride); MDSS MDP @ 0x9800000, DSI ctrl0 @ 0x9ac0000, ctrl1 @ 0x9ac3000.",
 ]
 configuration = [
-  "dts/opd2515.dts and bootimg.dtb_node publish cont_splash_region at 0xFC800000; payload.panic_screen = true.",
+  "dts/opd2515.dts and bootimg.dtb_node publish cont_splash_region at 0xFC800000; board.toml enables GopFramebuffer via build-opd2515-legacy-display-27.py and offline-legacy-phase=4.",
 ]
 procedure = [
-  "Verify EFI/DarwinBoot framebuffer text output first, then enable GopFramebuffer after post-MMU XNU C path is proven.",
+  "Build NativeLegacyDisplay + NativeGOPPresenter bound against legacy-display-24A446.json and verify IOMobileFramebufferLegacy scanout on the 1680x2520 GOP framebuffer.",
 ]
 findings = [
-  "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000.",
+  "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000; UEFI, DarwinBoot, panic_screen, and XNU scrolling framebuffer text console are already verified on hardware.",
 ]
 completion = [
   "UEFI/DarwinBoot and XNU panic screen render cleanly on the 1680x2520 framebuffer, followed by GopFramebuffer scanout and backlight control.",
 ]
 limits = [
-  "GopFramebuffer and XNU display/backlight drivers are not enabled yet.",
+  "GopFramebuffer / NativeLegacyDisplay is integrated for CPU-presented GOP scanout; hardware testing with iPadOS userland and backlight/DPU scanout remain in progress.",
 ]
 next_action = [
-  "Verify GOP framebuffer handoff during initial UEFI/DarwinBoot bring-up.",
+  "Boot iPadOS 27 userland with GopFramebuffer enabled and verify BackBoardd/SpringBoard presentation on the 1680x2520 framebuffer.",
 ]
-evidence = []
+evidence = [
+  { kind = "source", reference = "docs/evidence/live-hardware-inventory.txt", result = "Documents BOE XN254_P_D_A0040 1680x2520 panel and cont_splash_region at 0xFC800000 + 0x2B00000." },
+  { kind = "device", reference = "docs/evidence/xnu-ipados27-fbconsole-verbose-log.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "0ec6ad31004a63a6b01919f7c99aeba116bde4b0", result = "Verified continuous GOP framebuffer handoff and live scrolling XNU text console on the 1680x2520 display; GopFramebuffer LegacyDisplay integration is prepared for userland presentation." },
+]
 
 [[area]]
 id = "input"
@@ -340,8 +345,8 @@ evidence = []
 [[area]]
 id = "power"
 status = "planned"
-components = []
-paths = ["board.toml", "docs/evidence/live-hardware-inventory.txt"]
+components = ["AppleKeyStoreState"]
+paths = ["board.toml", "package/KeyStoreProbe.cpp", "docs/evidence/live-hardware-inventory.txt"]
 inputs = [
   "PSCI 1.0 (smc) under Gunyah EL2; Qualcomm PMIC/RPMh/ADSP battery manager.",
 ]

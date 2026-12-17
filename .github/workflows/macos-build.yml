@@ -145,6 +145,7 @@ jobs:
             UniXNU/status.json
             UniXNU/out/opd2515/*/*/logs/**
             UniXNU/out/opd2515/*/*/tree/build/xnu/fileset-reference/*/lto-build.log
+            UniXNU/out/opd2515/*/*/tree/build/sheng-source-storage/root-policies.bin
             UniXNU/out/opd2515/*/*/device-tree/hardware.dtb
             UniXNU/out/opd2515/*/*/kernel/kernel.macho
             UniXNU/out/opd2515/*/*/payload/payload.img

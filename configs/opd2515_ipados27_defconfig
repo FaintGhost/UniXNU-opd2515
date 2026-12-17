@@ -1,6 +1,6 @@
-# OPPO Pad mini (OPD2515 / OP6548L1) bring-up defconfig for iPadOS 27.0.1 (arm64e / XNU 12377).
-# Matches arm64e iPadOS 27 core flags (source corecrypto + chained fixups + DT panic region);
-# storage, display, input, and GPU stay disabled until EL1 PAC and post-MMU entry are verified.
+# OPPO Pad mini (OPD2515 / OP6548L1) Stage 6b/7 defconfig for iPadOS 27.0.1 (arm64e / XNU 12377).
+# Enables SM8845P-adapted ShengUfs (locked to p18 unixnu_ipados), VerifiedRoot owner trust,
+# RamBlock persistent Data overlay, SystemOS cryptex union mount, AppleKeyStoreState, and GOP LegacyDisplay.
 CONFIG_XNU_BUILD_ARCHIVES=y
 CONFIG_XNU_SOURCE_CORECRYPTO14=y
 CONFIG_XNU_SOURCE_PTHREAD=y
@@ -11,10 +11,20 @@ CONFIG_XNU_NATIVE_PAN=y
 CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
 CONFIG_XNU_DT_PANIC_REGION=y
 CONFIG_XNU_ARMVIRT_PLATFORM=n
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/sheng-source-storage/libShengSourceStorage.a"
 CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
 CONFIG_XNU_NATIVE_CS_HASH_CACHE=y
-# CONFIG_XNU_NATIVE_UFS is not set
+CONFIG_XNU_SOURCE_STORAGE_TABLES="userdata"
+CONFIG_XNU_SOURCE_STORAGE=y
+CONFIG_XNU_OWNER_ROOT_AUDIT=y
+CONFIG_XNU_OWNER_ROOT_TRUST=y
+CONFIG_XNU_NATIVE_RAM_BLOCK=y
+CONFIG_XNU_OWNER_CACHE_MOUNT=y
+CONFIG_XNU_OWNER_CACHE_STARTUP=y
+CONFIG_XNU_OWNER_BOOT_MANIFEST=y
+CONFIG_XNU_OWNER_DATA_MOUNT=y
+CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="283E275C-7F70-4D41-BFE9-B54AF488EB9A"
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
 # CONFIG_XNU_NATIVE_ADRENO is not set
-# CONFIG_XNU_NATIVE_MOBILE_DISPLAY is not set
 # CONFIG_XNU_NATIVE_HID_INPUT is not set
-# CONFIG_XNU_NATIVE_RAM_BLOCK is not set
