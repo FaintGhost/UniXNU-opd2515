@@ -68,6 +68,7 @@ findings = [
   "The board worker waits for the first retired display swap before touch calibration and only acknowledges the GT9966 frame register at 0x1036c.",
   "Report 3 shares its descriptor between the board package and the host length check, including ten six-byte contact slots.",
   "The touch row records GT9966 initialization stage, accepted frames, active contacts and IOHIDDevice report results.",
+  "Only full matrix DMA reads sleep once on the first incomplete poll. Header, ACK and initialization transfers keep their original delay.",
   "Stages 20 through 24 isolate SMMU geometry and stream checks, CB79 inspection, bank programming, stream installation and GENI setup. Stages 31 through 34 distinguish device confirmation, firmware, IC information and frame geometry.",
   "BootLog emits opt-in HID rows with PON APID, sample, transition, transport error and delivery counters for OPD2515.",
   "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
@@ -111,6 +112,7 @@ procedure = [
 findings = [
   "SM8845 GICv3 base (0x17000000 / 0x17080000) and #interrupt-cells (3) differ from SM8550 (0x17100000 / 0x17180000, 4 cells).",
   "24A446 libsystem_kernel passes size 0x100 with extension pointers at 0xc8. XNU 12377 reads its older offsets, treating the crash count and throttle timeout at 0xb4 as workloop limits. The board converts the new layout on copyin and preserves actual limits.",
+  "The 24A446 system stores 52 application bundles below the sealed /private/var/staged_system_apps. Mount a read-only union before Data covers that directory. Use bindfs file-ID lookup for LaunchServices.",
   "With 47-bit TTBR0 and 38-bit TTBR1 the 24A446 launchd reaches boot tasks on OPD2515. The earlier 38-bit user build faulted in Objective-C class realization.",
   "A later PID 1 SIGABRT traces to the public Lockdown Mode state lookup. Build 51302145162 registers security.mac.lockdown_mode_state_public with the same read-only integer handler and backing state as the existing OID. The next device run reached user service startup without the previous abort.",
   "Device-verified: arm64e EL1 PAC key registers and pointer authentication do NOT trap under Gunyah EL2 on SM8845P Oryon; XNU 12377.121.6 boots cleanly through ArmCpu, GICv3, CoreCrypto POST, AMFI, IOKit, APFS, and bsd_init to IOFindBSDRoot.",
@@ -229,6 +231,7 @@ procedure = [
 ]
 findings = [
   "The board driver builder links the touch transport and registers a separate display-integrated digitizer on request.",
+  "The first unlock boot completed all 282 submitted swaps. W281 to W282 took 43.15 seconds despite additional accepted HID reports. Trace Preferences and iconservicesagent separately.",
   "The phase 4 driver and XNU video console use write combining for the same reserved DRAM. The board no longer forces the text screen after acquisition.",
   "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000; UEFI, DarwinBoot, panic_screen, and XNU scrolling framebuffer text console are already verified on hardware.",
   "Passing offline-mobile-graphics-client=1 on iPadOS 27 (24A446) panicked inside offline-component-load-probes.patch with `wrong externalMethod for IOUserClient2022 @IOUserClient.cpp:6640`. Removing offline-mobile-graphics-client=1 while keeping offline-mobile-graphics-load=1 + offline-legacy-register=1 resolved the panic and allowed IOMobileFramebufferLegacy::start() to register and create the 1680x2520 default surface (`opd2515-fb: default surface ... status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`).",
@@ -267,6 +270,7 @@ findings = [
   "The IOHIDDevice fixture for 24A446 matches all 207 authenticated original slots. The board input class sends physical transitions only.",
   "Goodix transport and matrix processing adapted from GuangYiDing/OPPO-Pad-Mini-macOS-Release 2cae5f8ce1618bdc926a9f8b203f816f00e581e6. Separate report 3 follows UniXNU/ShengHidInput 1140614. Use opd-buttons=1 first. Adding opd-touch=1 enables SPI4, rail, DMA and touch reports.",
   "OPD2515 uses Goodix GT9966 over SPI (not Novatek NT36532E), so ShengNovatekTouch is not applicable.",
+  "The 512 GB unit unlocked by swipe with f7f0c32. CB79 reported disabled SCTLR 0x15204308 with no owner. 17546 frames and 530 accepted reports, no read errors. Sustained Settings interaction remains unresolved.",
   "On the 512 GB unit build 51365520242 restored presentation. AppleUserHIDEventDriver opened GT9966 as usage 13/4. Both rails, S4 clock and a contiguous 32 KiB buffer succeeded, then stage -2 with zero frames. The old check rejected any residual SCTLR flags. Only initialize an unoccupied CB79 with SCTLR.M clear, and verify all register writes before SPI.",
 ]
 completion = [
@@ -413,6 +417,7 @@ procedure = [
 ]
 findings = [
   "opd2515-darwin26-spawnattr.patch adapts the two posix_spawn hunks of UniXNU-sheng 57c1065. The Goodix image retains the same input arguments and Data seed for comparison.",
+  "opd2515-staged-apps.patch adapts the read-only view and bindfs vget from UniXNU-sheng 57c1065. Optional opd-ls-container selects only the verified 24A446 LaunchServices cache for a non-overwriting rename after stage 5.",
   "The embedded QcomGeniSpi object is linked in the board archive, with no added firmware payload or Data change.",
   "GitHub Actions run 49742207542 completed green in 22m37s, producing kernel.macho (95,764,480 B, sha256=4a7cc00c...) and populating the CI build cache.",
   "Build 51302145162 retains both reviewed thread imports, the AMFI stack-shift site and 213 OPD2515 adapter targets. The seven files in the locally packaged FAT payload matched their inputs.",

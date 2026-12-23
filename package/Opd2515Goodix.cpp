@@ -176,6 +176,18 @@ void geniIoWr(void *ctx, uint32_t reg, uint32_t v) {
 
 void geniDelayUs(void *, unsigned us) { IODelay(us); }
 
+// Only the single scan worker reads matrices. A 3100-byte transfer at 4.8 MHz
+// takes at least 5.16 ms. Yield on the first incomplete poll, then poll normally.
+bool firstMatrixPoll;
+void matrixDelayUs(void *, unsigned us) {
+    if (firstMatrixPoll) {
+        firstMatrixPoll = false;
+        IOSleep(4);
+    } else {
+        IODelay(us);
+    }
+}
+
 uint32_t findCmdDbAddr(const char *target) {
     Region db;
     if (!db.open(kCmdDbPhys, kCmdDbSize)) return 0;
@@ -402,7 +414,12 @@ bool goodixSpiRead(GoodixSession &s, uint32_t addr, void *out, size_t len, unsig
     tx[3] = static_cast<uint8_t>(addr >> 8);
     tx[4] = static_cast<uint8_t>(addr);
     for (unsigned i = 0; i < dummyLen; ++i) tx[5 + i] = 0xFF;
+    if (len == sizeof(s.matrix)) {
+        firstMatrixPoll = true;
+        s.spi.se.delay_us = matrixDelayUs;
+    }
     int rc = geni_spi_transfer(&s.spi, tx, rx, prefix + len, 0);
+    s.spi.se.delay_us = geniDelayUs;
     if (rc != 0) {
         IOLog("OPD2515-TOUCH: SPI read 0x%x len=%u failed rc=%d (dma_tx=0x%x dma_rx=0x%x irq=0x%x)\n",
               addr, static_cast<unsigned>(len), rc, s.spi.snap_dma_tx, s.spi.snap_dma_rx, s.spi.snap_irq);

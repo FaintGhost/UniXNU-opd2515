@@ -13,3 +13,4 @@ opd2515-wcomb-carveouts.patch
 opd2515-user-va47.patch
 opd2515-lockdown-state-public.patch
 opd2515-darwin26-spawnattr.patch
+opd2515-staged-apps.patch
