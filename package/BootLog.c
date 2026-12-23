@@ -185,6 +185,7 @@ extern volatile uint64_t native_ufs_block_reads __attribute__((weak_import)), na
 extern volatile int native_staged_apps_stage __attribute__((weak_import));
 extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
 extern volatile int32_t opd_input_stats[10] __attribute__((weak_import));
+extern volatile int32_t opd_touch_stats[8] __attribute__((weak_import));
 // Platform sleep: ShengSleep.cpp's counters and ArmCpu's (drivers/ArmCpu/ArmCpuSleep.h layout).
 extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
 struct armcpu_sleep_stats {uint32_t phase, entries, spurious, last_intid, last_reason, cpu_off_failures; uint64_t asleep_ticks;
@@ -1134,6 +1135,13 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
   }
   // HID input (HidInputProbe.cpp): report counts and handleReport results per kind, then the services below the last checked input
   // device and its properties, so a report that leaves the device can be followed to the event driver that took it.
+  if (&opd_touch_stats && opd_touch_stats[0]) {
+    char row[128];
+    snprintf(row, sizeof row, "[touch] st=%d frames=%d readerr=%d skip=%d contacts=%d sent=%d rc=%x",
+             opd_touch_stats[0], opd_touch_stats[1], opd_touch_stats[2], opd_touch_stats[3], opd_touch_stats[4],
+             opd_touch_stats[5], opd_touch_stats[6]);
+    at = put(out, at, cap, row, sizeof row);
+  }
   if (&opd_input_stats && opd_input_stats[0]) {
     char row[160];
     snprintf(row, sizeof row, "[hid] st=%d apid=%d samples=%d mask=%x sent=%d fail=%d rc=%x readerr=%d edges=%d driver=%x",

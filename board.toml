@@ -31,6 +31,7 @@ include = [
   "ShengUfs",
   "RamBlock",
   "GopFramebuffer",
+  "QcomGeniSpi",
   "AppleKeyStoreState",
 ]
 
@@ -69,6 +70,9 @@ archives = [
   "build-opd2515-legacy-display-27.py",
   "build-fileset-release-reference.py --tree . --lto",
 ]
+
+[kernel.embedded_components]
+QcomGeniSpi = "build-opd2515-legacy-display-27.py"
 
 [kernel.prelink]
 # Disable sheng-calibrated regression gate while GPU/display/UFS archives are excluded during bring-up.

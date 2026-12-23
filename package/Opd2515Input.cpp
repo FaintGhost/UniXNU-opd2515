@@ -12,6 +12,23 @@
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
 #include "Opd2515Buttons.h"
+#include "Opd2515Goodix.h"
+
+using TouchReport = opd2515::Digitizer::Report;
+extern void opd_start_goodix(void *, bool (*)(void *, const TouchReport &));
+extern "C" volatile int32_t opd_touch_stats[8];
+
+// Touch Screen report 3 from UniXNU/ShengHidInput 1140614 (BSD-2-Clause-Patent).
+0x09,0x22,0xa1,0x02, 0x09,0x42,0x15,0x00,0x25,0x01,0x75,0x01,0x95,0x01,0x81,0x02, 0x09,0x47,0x81,0x02, 0x75,0x06,0x95,0x01,0x81,0x03, \
+    0x09,0x51,0x75,0x08,0x95,0x01,0x15,0x00,0x26,0xff,0x00,0x81,0x02, \
+    0x05,0x01,0x09,0x30,0x15,0x00,0x26,0xff,0x7f,0x75,0x10,0x95,0x01,0x81,0x02, 0x09,0x31,0x81,0x02, 0x05,0x0d, 0xc0,
+static const unsigned char touchDescriptor[]={
+    0x05,0x0d,0x09,0x04,0xa1,0x01,0x85,0x03,
+    FINGER_DESC FINGER_DESC FINGER_DESC FINGER_DESC FINGER_DESC
+    FINGER_DESC FINGER_DESC FINGER_DESC FINGER_DESC FINGER_DESC
+    0x09,0x54,0x75,0x08,0x95,0x01,0x15,0x00,0x26,0xff,0x00,0x81,0x02,0xc0
+};
+#undef FINGER_DESC
 
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" kern_return_t OSKextLoadKextWithIdentifier(const char *);
@@ -63,6 +80,7 @@ static int findPon() {
 
 class Opd2515Input : public IOHIDDevice {
     OSDeclareDefaultStructors(Opd2515Input)
+    bool touch = false;
     IOWorkLoop *loop = nullptr;
     IOTimerEventSource *timer = nullptr;
     IOMemoryMap *observer = nullptr;
@@ -122,8 +140,18 @@ class Opd2515Input : public IOHIDDevice {
     }
 public:
     IOWorkLoop *getWorkLoop() const override { return loop; }
-    OSString *newTransportString() const override { return OSString::withCString("SPMI"); }
-    OSString *newProductString() const override { return OSString::withCString("OPD2515 Buttons"); }
+    void setDigitizer() { touch = true; }
+    static bool sendTouch(void *context, const TouchReport &report) {
+        auto *self = static_cast<Opd2515Input *>(context);
+        if (self->isInactive()) return false;
+        IOBufferMemoryDescriptor *data = IOBufferMemoryDescriptor::withBytes(&report, sizeof(report), kIODirectionNone);
+        const IOReturn rc = data ? self->handleReport(data, kIOHIDReportTypeInput, 0) : kIOReturnNoMemory;
+        OSSafeReleaseNULL(data);
+        opd_touch_stats[6] = rc;
+        return rc == kIOReturnSuccess;
+    }
+    OSString *newTransportString() const override { return OSString::withCString(touch ? "SPI" : "SPMI"); }
+    OSString *newProductString() const override { return OSString::withCString(touch ? "GT9966" : "OPD2515 Buttons"); }
     IOReturn newReportDescriptor(IOMemoryDescriptor **out) const override {
         if (!out) return kIOReturnBadArgument;
         static const uint8_t descriptor[] = {
@@ -131,18 +159,23 @@ public:
             0x09,0x30, 0x09,0xe9, 0x15,0x00, 0x25,0x01,
             0x75,0x01, 0x95,0x02, 0x81,0x02, 0x75,0x06, 0x95,0x01, 0x81,0x03, 0xc0
         };
-        *out = IOBufferMemoryDescriptor::withBytes(descriptor, sizeof(descriptor), kIODirectionNone);
+        *out = touch ? IOBufferMemoryDescriptor::withBytes(touchDescriptor, sizeof(touchDescriptor), kIODirectionNone)
+                     : IOBufferMemoryDescriptor::withBytes(descriptor, sizeof(descriptor), kIODirectionNone);
         return *out ? kIOReturnSuccess : kIOReturnNoMemory;
     }
     bool start(IOService *provider) override {
+        loop = IOWorkLoop::workLoop();
+        if (!loop || !setProperty("Built-In", true) || !setProperty("HIDDefaultBehavior", true)) return false;
+        if (touch) {
+            if (!setProperty("DisplayIntegrated", true) || !setProperty("DigitizerCollectionDispatch", true)) return false;
+            return IOHIDDevice::start(provider);
+        }
         const int apid = findPon();
         opd_input_stats[1] = apid;
         if (apid < 0) return false;
         observer = mapArbiter(0xc4c0000, 0x20000, false);
         if (!observer) return false;
         port = observer->getVirtualAddress() + (uintptr_t)apid * 0x20;
-        loop = IOWorkLoop::workLoop();
-        if (!loop || !setProperty("Built-In", true) || !setProperty("HIDDefaultBehavior", true)) return false;
         if (!IOHIDDevice::start(provider)) return false;
         timer = IOTimerEventSource::timerEventSource(this, tick);
         if (!timer || loop->addEventSource(timer) != kIOReturnSuccess) {
@@ -198,6 +231,19 @@ extern "C" void opd_input_start(void) {
     if (!attached || !device->start(resource)) {
         if (attached) device->detach(resource);
         OSSafeReleaseNULL(device);
+    }
+    unsigned touch = 0;
+    if (device && PE_parse_boot_argn("opd-touch", &touch, sizeof(touch)) && touch == 1) {
+        auto *digitizer = new Opd2515Input;
+        if (digitizer) digitizer->setDigitizer();
+        const bool linked = digitizer && digitizer->init() && digitizer->attach(resource);
+        if (linked && digitizer->start(resource)) {
+            opd_start_goodix(digitizer, Opd2515Input::sendTouch);
+        } else {
+            if (linked) digitizer->detach(resource);
+            OSSafeReleaseNULL(digitizer);
+            opd_touch_stats[0] = -9;
+        }
     }
     resource->release();
 }

@@ -177,7 +177,7 @@ header += f'}};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)=={abi["instance
 r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
 
 
-def compile_cpp(src, dst, extra=()):
+def compile_cpp(src, dst, extra=(), r=r):
     cmd, args, i = [], r['arguments'], 0
     while i < len(args):
         value = args[i]
@@ -299,6 +299,12 @@ for folder, dest in [('IOHIDFamily', 'hid'), ('IOHIDSystem/IOKit/hidsystem', 'hi
 mac_sdk = Path(run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
 shutil.copyfile(mac_sdk / 'usr/include/TargetConditionals.h', include / 'TargetConditionals.h')
 sdk_headers = mac_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'
+spi = ROOT / 'drivers/QcomGeniSpi'
+c_recipe = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
+c_record = json.loads(c_recipe.read_text().strip().rstrip(','))
+spi_flags = ['-I', str(spi), '-mgeneral-regs-only']
+compile_cpp(spi / 'GeniSpi.c', OUT / 'GeniSpi.o', spi_flags, c_record)
+compile_cpp(KITS / 'Opd2515Goodix.cpp', OUT / 'Opd2515Goodix.o', spi_flags)
 input_obj = OUT / 'Opd2515Input.o'
 compile_cpp(KITS / 'Opd2515Input.cpp', input_obj,
             ['-I', str(include), '-idirafter', str(sdk_headers), '-mgeneral-regs-only'])
@@ -437,9 +443,11 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
-     OUT / 'KeyStoreProbe.o', keyevents_late, input_late])
+     OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o'])
 
 sources = [
+    spi / 'GeniSpi.c', spi / 'GeniSpi.h', KITS / 'Opd2515Goodix.cpp', KITS / 'Opd2515Goodix.h',
+    KITS / 'goodix/Opd2515TouchProto.h', KITS / 'goodix/Opd2515TouchHbp.h',
     KITS / 'Opd2515Input.cpp', KITS / 'Opd2515Buttons.h', hid_path, local_source,
     ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
     ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
