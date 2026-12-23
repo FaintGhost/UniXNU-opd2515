@@ -28,6 +28,7 @@ findings = [
   "Live ADB inspection confirmed the unit reports model OPD2515 / device OP6548L1 with 12 GiB RAM and 256 GiB UFS (different userdata LBA range than 512 GiB units).",
   "CONFIG_XNU_CRYPTO_BOOTSTRAP=\"source\", CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y, CONFIG_XNU_DT_PANIC_REGION=y, and [kernel.prelink] regression_policy = \"\" produced a clean prelinked arm64e kernel.macho (95,764,480 B) on GitHub Actions macos-26.",
   "use_contiguous_hint=0 is required with 4 KiB kernel pages and native-4k-block-split.patch to pass arm_vm_prot_finalize(); without it the kernel asserts at arm_vm_init.c:1107 on va=0xfffffff007190000.",
+  "The iPadOS 27 workflow installs the two reviewed 24A446 thread bindings from scripts/fileset-opd2515-24A446-symbols.json and archives the prelink report for host verification.",
 ]
 completion = [
   "board.toml, feeds.toml, and porting.toml parse cleanly and pass unixnu status --json and porting-record.py check.",
@@ -102,6 +103,8 @@ procedure = [
 ]
 findings = [
   "SM8845 GICv3 base (0x17000000 / 0x17080000) and #interrupt-cells (3) differ from SM8550 (0x17100000 / 0x17180000, 4 cells).",
+  "With 47-bit TTBR0 and 38-bit TTBR1 the 24A446 launchd reaches boot tasks on OPD2515. The earlier 38-bit user build faulted in Objective-C class realization.",
+  "A later PID 1 SIGABRT traces to the public Lockdown Mode state lookup. Build 51302145162 registers security.mac.lockdown_mode_state_public with the same read-only integer handler and backing state as the existing OID. The next device run reached user service startup without the previous abort.",
   "Device-verified: arm64e EL1 PAC key registers and pointer authentication do NOT trap under Gunyah EL2 on SM8845P Oryon; XNU 12377.121.6 boots cleanly through ArmCpu, GICv3, CoreCrypto POST, AMFI, IOKit, APFS, and bsd_init to IOFindBSDRoot.",
   "When smp=0 and secondary CPU nodes are present in ADT, ArmCpu::probe() declines cpu1..cpu5 and prelinked AppleARMCPU (IOProbeScore 100) claims them, consuming ml_processor_register slots and causing `ArmCpu: CPU 0 registration failed: 5 @ArmCpu.cpp:662`.",
   "Device-verified 8/8 SMP: with sm8845-mpidr-aff2.patch + `smp=1 armcpu-self-ipi=1`, OPD2515 reported `topo=8 real=8 online=8/8` across both clusters (`cl=0` 0x0..0x500 and `cl=1` 0x10000..0x10100), with live architectural timer interrupts (`timer=10, 4`) and GICv3 SGI IPIs delivered on all 8 cores (`ipi=2, 6, 7, 8, 1, 1, 1, 1`).",
@@ -378,7 +381,7 @@ evidence = []
 id = "packaging"
 status = "device-verified"
 components = []
-paths = ["scripts/package.sh", "tools/pack-ipados27-bootimg.sh", ".github/workflows/macos-build.yml", "board.toml", "patches/**"]
+paths = ["scripts/package.sh", "scripts/fileset-opd2515-24A446-symbols.json", "tools/pack-ipados27-bootimg.sh", ".github/workflows/macos-build.yml", "board.toml", "patches/**"]
 inputs = [
   "UniXNU upstream repository, UniXNU-sm8845-common (1e153f4), iPadOS 27.0.1 (24A446) IPSW, v2 trust cache bundle (88,308 B), and local UNIXNU_UNIQUE_CHIP_ID.",
 ]
@@ -391,6 +394,7 @@ procedure = [
 ]
 findings = [
   "GitHub Actions run 49742207542 completed green in 22m37s, producing kernel.macho (95,764,480 B, sha256=4a7cc00c...) and populating the CI build cache.",
+  "Build 51302145162 retains both reviewed thread imports, the AMFI stack-shift site and 213 OPD2515 adapter targets. The seven files in the locally packaged FAT payload matched their inputs.",
   "Ubuntu clang 18 emits 0xa37 B for xnu-panic-screen.c (7 B past PANIC_CAVE_END); passing CCC_OVERRIDE_OPTIONS=\"# +-fomit-frame-pointer +-fno-unwind-tables +-fno-asynchronous-unwind-tables\" shrinks it to 0xa27 B with zero upstream script edits.",
   "seal-source-crypto-kernel.py must run after patch-xnu-entry-probe.py with UNIXNU_XNU_ARCH=arm64e UNIXNU_IOS_VERSION=27.0 so source corecrypto POST passes on the patched __text.",
 ]
