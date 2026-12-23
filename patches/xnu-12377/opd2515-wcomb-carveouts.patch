@@ -1,0 +1,29 @@
+opd2515: write-combined and RT mappings of DRAM carveouts stay Normal non-cacheable.
+xnu-12377 maps VM_WIMG_WCOMB/RT as Normal only when is_dram_addr(pa) is true; a reserved DRAM
+carveout (for example an IOBufferMemoryDescriptor page mapped write-combined for the UFS request
+list) is not in gDramBase, so it becomes Device-GRE, where bzero's dc zva faults with
+"Unaligned kernel data abort" (esr 0x96000061) in NativeUfs hostContiguous. All DRAM on SM8845P is
+at 0x80000000 and above, while MMIO lies below it.
+
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -5987,7 +5987,8 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_RT:
+-		if (is_dram_addr(pa)) {
++		/* opd2515: keep reserved DRAM carveouts (all DRAM >= 0x80000000) Normal, not Device-GRE. */
++		if (is_dram_addr(pa) || pa >= 0x80000000ULL) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_RT);
+ 		} else {
+ #if HAS_FEAT_XS
+@@ -6028,7 +6029,8 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_WCOMB:
+-		if (is_dram_addr(pa)) {
++		/* opd2515: keep reserved DRAM carveouts (all DRAM >= 0x80000000) Normal, not Device-GRE. */
++		if (is_dram_addr(pa) || pa >= 0x80000000ULL) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ 		} else {
+ #if HAS_FEAT_XS
