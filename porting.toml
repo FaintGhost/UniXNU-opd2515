@@ -68,6 +68,7 @@ findings = [
   "The board worker waits for the first retired display swap before touch calibration and only acknowledges the GT9966 frame register at 0x1036c.",
   "Report 3 shares its descriptor between the board package and the host length check, including ten six-byte contact slots.",
   "The touch row records GT9966 initialization stage, accepted frames, active contacts and IOHIDDevice report results.",
+  "Stages 20 through 24 isolate SMMU geometry and stream checks, CB79 inspection, bank programming, stream installation and GENI setup. Stages 31 through 34 distinguish device confirmation, firmware, IC information and frame geometry.",
   "BootLog emits opt-in HID rows with PON APID, sample, transition, transport error and delivery counters for OPD2515.",
   "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
   "Always enter a fresh BDS Fastboot session before sending a 208 MiB image; reusing a long-idle BDS session after a prior 208 MiB boot dropped USB mid-transfer into 900E.",
@@ -266,12 +267,13 @@ findings = [
   "The IOHIDDevice fixture for 24A446 matches all 207 authenticated original slots. The board input class sends physical transitions only.",
   "Goodix transport and matrix processing adapted from GuangYiDing/OPPO-Pad-Mini-macOS-Release 2cae5f8ce1618bdc926a9f8b203f816f00e581e6. Separate report 3 follows UniXNU/ShengHidInput 1140614. Use opd-buttons=1 first. Adding opd-touch=1 enables SPI4, rail, DMA and touch reports.",
   "OPD2515 uses Goodix GT9966 over SPI (not Novatek NT36532E), so ShengNovatekTouch is not applicable.",
+  "On the 512 GB unit build 51365520242 restored presentation. AppleUserHIDEventDriver opened GT9966 as usage 13/4. Both rails, S4 clock and a contiguous 32 KiB buffer succeeded, then stage -2 with zero frames. The old check rejected any residual SCTLR flags. Only initialize an unoccupied CB79 with SCTLR.M clear, and verify all register writes before SPI.",
 ]
 completion = [
   "Firmware keys navigate the UniXNU menu, and XNU HID delivers calibrated multitouch and button events to iPadOS.",
 ]
 limits = [
-  "Power and volume-up HID delivery remain unverified. Volume down and Goodix SPI contacts need separate qualification.",
+  "Physical power-button wake works on the 512 GB unit. Volume UI and Goodix SPI contacts still require device qualification.",
 ]
 next_action = [
   "Check APID ownership, key edges, accepted reports and resumed swaps after one short physical press.",

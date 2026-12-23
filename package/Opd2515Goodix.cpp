@@ -294,6 +294,7 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
     unsigned numSmrg = idr0 & 0xffu;
     unsigned numCb   = idr1 & 0xffu;
     unsigned numPg   = 1u << (((idr1 >> 28) & 7u) + 1u);
+    IOLog("OPD2515-TOUCH: SMMU IDR0=%08x IDR1=%08x IDR2=%08x\n", idr0, idr1, idr2);
     if (!numSmrg || numSmrg > 128 || numCb != 80) return false;
     if ((idr1 >> 31) || numCb < 2 || (numPg + numCb) * 4096u > kAppsSmmuSize) {
         IOLog("OPD2515-TOUCH: SMMU unexpected geometry IDR1=0x%08x\n", idr1);
@@ -336,16 +337,20 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
         return false;
     }
 
+    opd_touch_stats[0] = 21;
     uint32_t sctlr = smmu.rd32(cbOff);
     uint32_t cbar  = smmu.rd32(0x1000u + 4u * bank);
     uint32_t cba2r = smmu.rd32(0x1800u + 4u * bank);
+    IOLog("OPD2515-TOUCH: CB%u SCTLR=%08x CBAR=%08x CBA2R=%08x occupied=%u reuse=%u\n",
+          bank, sctlr, cbar, cba2r, occupied ? 1u : 0u, reuse ? 1u : 0u);
     if ((sctlr & 1u) != 0) {
         IOLog("OPD2515-TOUCH: SMMU CB%u already enabled (SCTLR=0x%08x)\n", bank, sctlr);
         return false;
     }
     if (!(sctlr == 0 && cbar == 0x10000u && cba2r == 1u)) {
-        // Never reconfigure a bank backing another live stream.
-        if (occupied || sctlr) return false;
+        // Firmware can leave fault controls set with SCTLR.M clear on an unused bank.
+        if (occupied) return false;
+        opd_touch_stats[0] = 22;
         smmu.wr32(cbOff, 0);
         smmu.wr32(0x1800u + 4u * bank, 1u);
         smmu.wr32(0x1000u + 4u * bank, 0x10000u);
@@ -354,6 +359,7 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
         IOLog("OPD2515-TOUCH: SMMU CB%u readback mismatch\n", bank);
         return false;
     }
+    opd_touch_stats[0] = 23;
     if (!reuse) {
         if (smmu.rd32(0x800u + 4u * static_cast<unsigned>(slot)) & 0x80000000u) return false;
         smmu.wr32(0xc00u + 4u * static_cast<unsigned>(slot), bank);
@@ -554,6 +560,7 @@ bool prepare(GoodixSession *s) {
     IOLog("OPD2515-TOUCH: DMA buffer phys=0x%llx len=%llu\n",
           static_cast<unsigned long long>(s->dmaPhys), static_cast<unsigned long long>(segLen));
 
+    opd_touch_stats[0] = 20;
     if (!configureSmmuBypassForQup1(s->dmaPhys, 2 * kDmaHalfBytes)) {
         return false;
     }
@@ -574,6 +581,7 @@ bool prepare(GoodixSession *s) {
     s->spi.dma.rx_phys = s->dmaPhys + kDmaHalfBytes;
     s->spi.dma.size = kDmaHalfBytes;
 
+    opd_touch_stats[0] = 24;
     int rc = geni_spi_init(&s->spi);
     if (rc != 0) {
         IOLog("OPD2515-TOUCH: geni_spi_init failed rc=%d\n", rc);
@@ -613,6 +621,7 @@ bool prepare(GoodixSession *s) {
         if (!match) return false;
     }
 
+    opd_touch_stats[0] = 31;
     // 8. Release GT9966 reset HIGH, wait 5 ms -> dev_confirm (0xAA @ 0x10000) -> wait 120 ms
     s->tlmmRst.wr32(0x04, 2u); // out = 1 (HIGH)
     IOSleep(5);
@@ -636,6 +645,7 @@ bool prepare(GoodixSession *s) {
     }
     IOSleep(120);
 
+    opd_touch_stats[0] = 32;
     // 9. Read Goodix GT9966 firmware version (try Berlin-D dummy=3 @0x10014, then dummy=4 / Berlin-A)
     GoodixFwVersion fw = {};
     bool fwOk = false;
@@ -672,6 +682,7 @@ bool prepare(GoodixSession *s) {
         return false;
     }
 
+    opd_touch_stats[0] = 33;
     // 10. Read ic_info & extract runtime touch_data_addr
     uint8_t icBuf[512] = {};
     if (!goodixSpiRead(*s, icInfoAddr, icBuf, 2, s->dummyLen)) return false;
@@ -687,6 +698,8 @@ bool prepare(GoodixSession *s) {
         return false;
     }
 
+    opd_touch_stats[0] = 34;
+    IOLog("OPD2515-TOUCH: GT9966 frame=%x drv=%u sen=%u\n", frameAddr, drvSen[0], drvSen[1]);
     // The acknowledgement is a write. Only accept the known GT9966 frame register.
     if (frameAddr != 0x1036cu ||
         !((drvSen[0] == 32 && drvSen[1] == 48) || (drvSen[0] == 48 && drvSen[1] == 32))) return false;
