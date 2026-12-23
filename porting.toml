@@ -109,6 +109,7 @@ procedure = [
 ]
 findings = [
   "SM8845 GICv3 base (0x17000000 / 0x17080000) and #interrupt-cells (3) differ from SM8550 (0x17100000 / 0x17180000, 4 cells).",
+  "24A446 libsystem_kernel passes size 0x100 with extension pointers at 0xc8. XNU 12377 reads its older offsets, treating the crash count and throttle timeout at 0xb4 as workloop limits. The board converts the new layout on copyin and preserves actual limits.",
   "With 47-bit TTBR0 and 38-bit TTBR1 the 24A446 launchd reaches boot tasks on OPD2515. The earlier 38-bit user build faulted in Objective-C class realization.",
   "A later PID 1 SIGABRT traces to the public Lockdown Mode state lookup. Build 51302145162 registers security.mac.lockdown_mode_state_public with the same read-only integer handler and backing state as the existing OID. The next device run reached user service startup without the previous abort.",
   "Device-verified: arm64e EL1 PAC key registers and pointer authentication do NOT trap under Gunyah EL2 on SM8845P Oryon; XNU 12377.121.6 boots cleanly through ArmCpu, GICv3, CoreCrypto POST, AMFI, IOKit, APFS, and bsd_init to IOFindBSDRoot.",
@@ -409,6 +410,7 @@ procedure = [
   "Run macos-build.yml on GitHub Actions, download kernel.macho to out/kernel.macho, run tools/pack-ipados27-bootimg.sh in WSL2 with local UNIXNU_UNIQUE_CHIP_ID, and boot memory-only with `fastboot boot out/boot-ipados27.img` in fresh BDS Fastboot.",
 ]
 findings = [
+  "opd2515-darwin26-spawnattr.patch adapts the two posix_spawn hunks of UniXNU-sheng 57c1065. The Goodix image retains the same input arguments and Data seed for comparison.",
   "The embedded QcomGeniSpi object is linked in the board archive, with no added firmware payload or Data change.",
   "GitHub Actions run 49742207542 completed green in 22m37s, producing kernel.macho (95,764,480 B, sha256=4a7cc00c...) and populating the CI build cache.",
   "Build 51302145162 retains both reviewed thread imports, the AMFI stack-shift site and 213 OPD2515 adapter targets. The seven files in the locally packaged FAT payload matched their inputs.",
