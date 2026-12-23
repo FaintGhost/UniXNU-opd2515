@@ -65,6 +65,7 @@ procedure = [
 ]
 findings = [
   "Stock OPPO ABL fastboot (serial 7b94398a) prints `Booting Normal Boot` and safely returns to fastboot when given a raw PE/COFF UniXNU.efi.",
+  "The board worker waits for the first retired display swap before touch calibration and only acknowledges the GT9966 frame register at 0x1036c.",
   "Report 3 shares its descriptor between the board package and the host length check, including ten six-byte contact slots.",
   "The touch row records GT9966 initialization stage, accepted frames, active contacts and IOHIDDevice report results.",
   "BootLog emits opt-in HID rows with PON APID, sample, transition, transport error and delivery counters for OPD2515.",
@@ -275,7 +276,7 @@ next_action = [
   "Check APID ownership, key edges, accepted reports and resumed swaps after one short physical press.",
 ]
 evidence = [
-  { kind = "source", reference = "tests/goodix.cpp", result = "Host checks parse report 3 to verify its 62-byte size and cover matrix warm-up, duplicate frames, center touch, ID continuity and lift reports. Physical calibration and HID delivery require the tablet." },
+  { kind = "source", reference = "tests/goodix.cpp", result = "Host checks parse report 3 to verify its 62-byte size and cover sequence wrap, reordered contacts, matrix warm-up, duplicate frames, center touch, ID continuity and lift reports. Physical calibration and HID delivery require the tablet." },
   { kind = "source", reference = "package/Opd2515Input.cpp", result = "PMK8550 PON_HLOS power and volume-up using only the EE0 SPMI observer. Board register reference GuangYiDing/OPPO-Pad-Mini-macOS-Release 7b91041. HID interface fixture from UniXNU/UniXNU-sheng 57c106525f340cb869d4f6f98501bc7a1fcbc054." },
 ]
 

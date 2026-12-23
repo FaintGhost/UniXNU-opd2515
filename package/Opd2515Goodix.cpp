@@ -17,6 +17,7 @@
 extern "C" {
 #include "GeniSpi.h"
 volatile int32_t opd_touch_stats[8];
+extern volatile uint32_t native_legacy_retirement_calls;
 }
 
 namespace {
@@ -113,7 +114,7 @@ struct Region {
         map = OSSharedPtr<IOMemoryMap>(mem->map(kIOMapAnywhere | kIOMapInhibitCache), OSNoRetain);
         mem->release();
         va = map ? static_cast<uintptr_t>(map->getVirtualAddress()) : 0;
-        return va != 0;
+        return va && map->getLength() >= len && map->getPhysicalAddress() == phys;
     }
 
     uint32_t rd32(uint32_t off) const {
@@ -309,7 +310,7 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
     unsigned bank = numCb - 1u;
     unsigned cbOff = (numPg + bank) * 4096u;
     int slot = -1;
-    bool reuse = false;
+    bool reuse = false, occupied = false;
     for (unsigned i = 0; i < numSmrg; ++i) {
         uint32_t smr = smmu.rd32(0x800u + 4u * i);
         if ((smr & 0x80000000u) == 0) {
@@ -319,11 +320,12 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
         uint32_t s2cr = smmu.rd32(0xc00u + 4u * i);
         uint32_t id   = smr & 0x7fffu;
         uint32_t mask = (smr >> 16) & 0x7fffu;
+        if (((s2cr >> 16) & 3u) == 0 && (s2cr & 0xffu) == bank) occupied = true;
         if (((kQup1SmmuSid ^ id) & ~mask) == 0) {
-            if (mask == 0 && ((s2cr >> 16) & 3u) == 0 && (s2cr & 0xffu) == bank) {
+            if (!reuse && mask == 0 && s2cr == bank) {
                 slot = static_cast<int>(i);
                 reuse = true;
-                break;
+                continue;
             }
             IOLog("OPD2515-TOUCH: SMMU conflicting mapping slot=%u SMR=0x%08x S2CR=0x%08x\n", i, smr, s2cr);
             return false;
@@ -342,6 +344,8 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
         return false;
     }
     if (!(sctlr == 0 && cbar == 0x10000u && cba2r == 1u)) {
+        // Never reconfigure a bank backing another live stream.
+        if (occupied || sctlr) return false;
         smmu.wr32(cbOff, 0);
         smmu.wr32(0x1800u + 4u * bank, 1u);
         smmu.wr32(0x1000u + 4u * bank, 0x10000u);
@@ -351,6 +355,7 @@ bool configureSmmuBypassForQup1(uint64_t dmaPhys, size_t dmaBytes) {
         return false;
     }
     if (!reuse) {
+        if (smmu.rd32(0x800u + 4u * static_cast<unsigned>(slot)) & 0x80000000u) return false;
         smmu.wr32(0xc00u + 4u * static_cast<unsigned>(slot), bank);
         if (smmu.rd32(0xc00u + 4u * static_cast<unsigned>(slot)) != bank) {
             IOLog("OPD2515-TOUCH: SMMU S2CR[%d] readback mismatch\n", slot);
@@ -472,8 +477,8 @@ bool parseIcInfo(const uint8_t *buf, size_t maxLen, uint32_t *outTouchAddr, uint
 bool prepare(GoodixSession *s) {
     uint32_t vddiAddr = findCmdDbAddr("L4B_E0");
     uint32_t avddAddr = findCmdDbAddr("L9B_E0");
-    if (!vddiAddr || !avddAddr || vddiAddr == avddAddr || (vddiAddr | avddAddr) > 0xfffff) {
-        IOLog("OPD2515-TOUCH: cmd-db missing L4B_E0(0x%x) or L9B_E0(0x%x)\n", vddiAddr, avddAddr);
+    if (vddiAddr != 0x40700u || avddAddr != 0x41400u) {
+        IOLog("OPD2515-TOUCH: unexpected cmd-db L4B_E0(0x%x) or L9B_E0(0x%x)\n", vddiAddr, avddAddr);
         return false;
     }
 
@@ -531,7 +536,7 @@ bool prepare(GoodixSession *s) {
         kernel_task,
         static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
         2 * kDmaHalfBytes,
-        0xfffffff000ULL);
+        0xffffff000ULL);
     if (!s->dmaMem || s->dmaMem->prepare() != kIOReturnSuccess) {
         IOLog("OPD2515-TOUCH: DMA buffer allocation failed\n");
         return false;
@@ -682,7 +687,8 @@ bool prepare(GoodixSession *s) {
         return false;
     }
 
-    if (!frameAddr || frameAddr > UINT32_MAX - sizeof(s->matrix) ||
+    // The acknowledgement is a write. Only accept the known GT9966 frame register.
+    if (frameAddr != 0x1036cu ||
         !((drvSen[0] == 32 && drvSen[1] == 48) || (drvSen[0] == 48 && drvSen[1] == 32))) return false;
     s->frameDataAddr = frameAddr;
     return true;
@@ -698,10 +704,12 @@ struct Worker {
 void scan(void *arg, wait_result_t) {
     auto *worker = static_cast<Worker *>(arg);
     auto &s = worker->session;
+    // Avoid calibrating against the firmware menu before the first iPadOS swap.
+    for (unsigned i = 0; !native_legacy_retirement_calls && i < 3000; ++i) IOSleep(100);
     IOSleep(300);
     // A failed or timed-out DMA can still own its buffer. Keep this single boot
     // allocation pinned until reboot, and never retry controller setup in place.
-    if (prepare(&s)) {
+    if (native_legacy_retirement_calls && prepare(&s)) {
         opd_touch_stats[0] = 4;
         unsigned failures = 0, idle = 0;
         for (;;) {
@@ -717,11 +725,11 @@ void scan(void *arg, wait_result_t) {
                 IOSleep(2);
                 continue;
             }
-            idle = 0;
             const uint8_t zero = 0;
             if (header[1] == 5 || le16(header + 6) < sizeof(s.matrix)) {
                 if (!goodixSpiWrite(s, s.frameDataAddr, &zero, 1)) break;
                 opd_touch_stats[3] = opd_touch_stats[3] + 1;
+                if (++idle >= 500) break;
                 IOSleep(8);
                 continue;
             }
@@ -731,7 +739,7 @@ void scan(void *arg, wait_result_t) {
                 continue;
             }
             if (!goodixSpiWrite(s, s.frameDataAddr, &zero, 1)) break;
-            failures = 0;
+            failures = idle = 0;
             opd_touch_stats[1] = opd_touch_stats[1] + 1;
             uint64_t ns = 0;
             absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
@@ -750,7 +758,7 @@ void scan(void *arg, wait_result_t) {
         opd2515::Digitizer::Report up;
         if (s.digitizer.encode({}, up)) worker->deliver(worker->context, up);
     }
-    opd_touch_stats[0] = -opd_touch_stats[0];
+    opd_touch_stats[0] = native_legacy_retirement_calls ? -opd_touch_stats[0] : -10;
     thread_terminate(current_thread());
 }
 } // namespace

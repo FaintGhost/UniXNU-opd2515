@@ -24,6 +24,9 @@ int main() {
     for (unsigned i = 0; i < GoodixFrames::cells; ++i) raw[21 + 2*i] = 16;
     opd2515_touch::HbpFrameOutput points = {};
     assert(!frames.decode(raw, sizeof(raw) - 1, 0, points));
+    raw[6]--;
+    assert(!frames.decode(raw, sizeof(raw), 0, points));
+    raw[6]++;
     raw[1] = 5;
     assert(!frames.decode(raw, sizeof(raw), 0, points));
     raw[1] = 0;
@@ -34,6 +37,11 @@ int main() {
     assert(frames.calibrated == 56 && !frames.decode(raw, sizeof(raw), 448, points));
     raw[12]++;
     assert(frames.decode(raw, sizeof(raw), 456, points) && !points.count);
+    raw[12] = raw[13] = 0xff;
+    assert(frames.decode(raw, sizeof(raw), 458, points));
+    raw[12] = raw[13] = 0;
+    assert(frames.decode(raw, sizeof(raw), 460, points));
+    assert(!frames.decode(raw, sizeof(raw), 461, points));
     for (int r = 15; r <= 16; ++r)
         for (int c = 23; c <= 24; ++c) raw[21 + 2*(r*48+c)] = 15;
     for (unsigned i = 0; i < 4; ++i) {
@@ -54,6 +62,17 @@ int main() {
     points.ys[1] = 2519;
     assert(device.encode(points, report) && report.count == 2 && report.fingers[1].xHi == 127 && report.fingers[1].yLo == 255);
     points.ids[0] = 4;
+    points.ids[1] = 0;
+    points.xs[0] = 1610;
+    points.ys[0] = 2410;
+    points.xs[1] = 38;
+    points.ys[1] = 70;
+    assert(device.encode(points, report) && report.count == 2);
+    assert(report.fingers[0].id == 5 && report.fingers[1].id == 1);
+    points.xs[0] = 1680;
+    assert(!device.encode(points, report));
+    points.xs[0] = 1610;
+    points.ids[1] = 4;
     assert(!device.encode(points, report));
     points.count = 1;
     assert(device.encode(points, report) && report.count == 2);
