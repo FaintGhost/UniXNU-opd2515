@@ -148,6 +148,7 @@ procedure = [
   "Compile hardware.dtb with dtc, generate ADT, and verify XNU pmap/MMU initialization through Stage 5 on hardware.",
 ]
 findings = [
+  "The optional SPI4 driver requires a 32 KiB contiguous buffer within the DMA address width. Its matrix and filter state live on the heap.",
   "The 0x980000000..0xB00000000 window has zero overlap with all 69 fixed /reserved-memory regions in live FDT.",
   "Device-verified: DarwinBoot placed XNU at pa=0x9C0004000 (owned=0x180000000); XNU enabled MMU (4 KiB granule) and managed pages=0x17447e (free=0x1734bf) cleanly through arm_vm_init, arm_vm_prot_finalize, IOKit, APFS, and bsd_init without faulting on Gunyah or firmware reserved memory.",
   "First post-MMU boot hit arm_vm_init.c:1107 ARM_PTE_HINT assertion in arm_vm_prot_finalize on va=0xfffffff007190000; passing use_contiguous_hint=0 resolved it cleanly.",
@@ -187,6 +188,7 @@ procedure = [
   "Build arm64e XNU with SM8845P ShengUfs + SourceStorage + RamBlock + VerifiedRoot policies and verify APFS OS/SystemOS/Data mount from p18 unixnu_ipados.",
 ]
 findings = [
+  "The UFS driver reserves the top context bank for shared peripheral use. The touch driver checks the QUP1 stream for conflicts before configuration.",
   "Device-verified UFS 4.0 HS-G5 handoff (commit 3672243): UEFI leaves UFSHCI 4.0 in Legacy SDB mode with UniPro Hibern8 active and APPS SMMU SMR[0]=0x80000060 -> cb0 (CBAR=0x1f000, CBA2R=1 VA64, SCTLR=0x0a9f00e0 M=0 bypass).",
   "Device-verified read-only SCSI & 36-bit HLOS DMA (commit 3672243): DME_HIBER_EXIT (0x18) + IS.UHXS (0x20) cleanly woke HS-G5 (`h8exit=0x0(uhxs=1) g=5/5`), START STOP UNIT woke SAMSUNG KLUEG4RHKF-F0H1 from mode=0x33 to 0x11, CAP16 returned last_lba=61853695 blk=4096, LBA 1 read `EFI PART`, and 36-bit HLOS DRAM DMA at pa=0x8c4969000 succeeded with ocs=0x0, is=0x0, gfsr=0x0.",
   "Moving SMR[0] from cb0 to cb79 without global SMMU TLBIALLNSNH caused SBFES (0x20000); adopting firmware's clean VA64 bypass cb0 avoids SBFES entirely.",
@@ -375,6 +377,7 @@ procedure = [
   "Keep sleep disabled during bring-up; verify PSCI reset/shutdown first, then add RPMh/battery telemetry.",
 ]
 findings = [
+  "Goodix initialization requests the two touch rails only under opd-touch=1. Their voltages match the 512 GB device tree.",
   "PSCI uses smc; Gunyah owns EL2 power management.",
 ]
 completion = [
@@ -404,6 +407,7 @@ procedure = [
   "Run macos-build.yml on GitHub Actions, download kernel.macho to out/kernel.macho, run tools/pack-ipados27-bootimg.sh in WSL2 with local UNIXNU_UNIQUE_CHIP_ID, and boot memory-only with `fastboot boot out/boot-ipados27.img` in fresh BDS Fastboot.",
 ]
 findings = [
+  "The embedded QcomGeniSpi object is linked in the board archive, with no added firmware payload or Data change.",
   "GitHub Actions run 49742207542 completed green in 22m37s, producing kernel.macho (95,764,480 B, sha256=4a7cc00c...) and populating the CI build cache.",
   "Build 51302145162 retains both reviewed thread imports, the AMFI stack-shift site and 213 OPD2515 adapter targets. The seven files in the locally packaged FAT payload matched their inputs.",
   "Ubuntu clang 18 emits 0xa37 B for xnu-panic-screen.c (7 B past PANIC_CAVE_END); passing CCC_OVERRIDE_OPTIONS=\"# +-fomit-frame-pointer +-fno-unwind-tables +-fno-asynchronous-unwind-tables\" shrinks it to 0xa27 B with zero upstream script edits.",
