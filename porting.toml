@@ -64,6 +64,7 @@ procedure = [
 ]
 findings = [
   "Stock OPPO ABL fastboot (serial 7b94398a) prints `Booting Normal Boot` and safely returns to fastboot when given a raw PE/COFF UniXNU.efi.",
+  "BootLog emits opt-in HID rows with PON APID, sample, transition, transport error and delivery counters for OPD2515.",
   "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
   "Always enter a fresh BDS Fastboot session before sending a 208 MiB image; reusing a long-idle BDS session after a prior 208 MiB boot dropped USB mid-transfer into 900E.",
   "With 208 MiB boot-ipados27.img, UniXNU v0.1.0 mounted the FAT payload, loaded DarwinBoot.efi (`drivers 1 loaded / 0 failed`), validated kernel.macho (95.7 MB) + ADT + v2 TrustCache, exited boot services at CurrentEL 1 (pa=0x9C0004000, owned=0x180000000, video=0xFC800000 1680x2520), and handed off cleanly to XNU.",
