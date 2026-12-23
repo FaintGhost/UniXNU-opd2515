@@ -115,6 +115,9 @@ jobs:
         run: |
           ./unixnu ipsw info -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common
           ./unixnu ipsw fetch -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common
+          if [ "${{ inputs.os }}" = 27 ]; then
+            cp ../device/scripts/fileset-opd2515-24A446-symbols.json kits/XnuPrelink/fixtures/
+          fi
           if ! ./unixnu build kernel -D ../device --os "${{ inputs.os }}" --local-module soc:sm8845=../UniXNU-sm8845-common; then
             echo "=== LTO / KERNEL FAILURE TAIL ==="
             for f in out/opd2515/*/*/tree/build/xnu/fileset-reference/*/lto-build.log out/opd2515/*/*/logs/*.log; do
@@ -148,5 +151,6 @@ jobs:
             UniXNU/out/opd2515/*/*/tree/build/sheng-source-storage/root-policies.bin
             UniXNU/out/opd2515/*/*/device-tree/hardware.dtb
             UniXNU/out/opd2515/*/*/kernel/kernel.macho
+            UniXNU/out/opd2515/*/*/kernel/kernel.json
             UniXNU/out/opd2515/*/*/payload/payload.img
             UniXNU/out/opd2515/*/*/payload/payload.json
