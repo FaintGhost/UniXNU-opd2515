@@ -91,6 +91,7 @@ paths = ["dts/opd2515.dts", "configs/opd2515_ipados27_defconfig", "configs/opd25
 inputs = [
   "8x Qualcomm Oryon cores (implementer 0x51, part 0x002): 6x cluster0 (0x0..0x500) + 2x cluster1 (0x10000..0x10100).",
   "GICv3 at 0x17000000 (GICD) and 0x17080000 (GICR, stride 0x40000, #interrupt-cells = 3), PSCI 1.0 (smc), 19.2 MHz generic timer.",
+  "The OPD2515 console mapping uses VM_WIMG_WCOMB for the reserved GOP DRAM via opd2515-gop-wcomb.patch.",
   "All 8 cores report paca and pacg in Linux /proc/cpuinfo under Gunyah EL2.",
 ]
 configuration = [
@@ -218,6 +219,7 @@ procedure = [
   "Build NativeLegacyDisplay + NativeGOPPresenter bound against legacy-display-24A446.json and verify IOMobileFramebufferLegacy scanout on the 1680x2520 GOP framebuffer.",
 ]
 findings = [
+  "The phase 4 driver and XNU video console use write combining for the same reserved DRAM. The board no longer forces the text screen after acquisition.",
   "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000; UEFI, DarwinBoot, panic_screen, and XNU scrolling framebuffer text console are already verified on hardware.",
   "Passing offline-mobile-graphics-client=1 on iPadOS 27 (24A446) panicked inside offline-component-load-probes.patch with `wrong externalMethod for IOUserClient2022 @IOUserClient.cpp:6640`. Removing offline-mobile-graphics-client=1 while keeping offline-mobile-graphics-load=1 + offline-legacy-register=1 resolved the panic and allowed IOMobileFramebufferLegacy::start() to register and create the 1680x2520 default surface (`opd2515-fb: default surface ... status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`).",
 ]
@@ -238,32 +240,35 @@ evidence = [
 
 [[area]]
 id = "input"
-status = "planned"
+status = "implemented"
 components = []
-paths = ["board.toml", "docs/evidence/live-hardware-inventory.txt"]
+paths = ["board.toml", "docs/evidence/live-hardware-inventory.txt", "package/Opd2515Input.cpp", "package/Opd2515Buttons.h", "scripts/hid-device-24A446.json", "tests/buttons.cpp"]
 inputs = [
   "Touch controller: Goodix GT9966 (/soc/goodix_gt9966@0, SPI hbp_spi) with OPPO Pencil 3 stylus support.",
   "Physical keys: pmic_pwrkey, pmic_resin, gpio-keys.",
 ]
 configuration = [
-  "board.toml [adt.buttons] declares hold, voldown, and volup button names; XNU touch/HID components remain disabled for initial bring-up.",
+  "opd-buttons=1 starts the board Consumer Control device after phase 4 display startup. log-input=1 selects the HID rows in a diagnostic boot.",
 ]
 procedure = [
   "Use firmware ConIn volume/power keys for UniXNU menu navigation during bring-up; develop or adapt a Goodix GT9966 SPI driver after userland boots.",
 ]
 findings = [
+  "The IOHIDDevice fixture for 24A446 matches all 207 authenticated original slots. The board input class sends physical transitions only.",
   "OPD2515 uses Goodix GT9966 over SPI (not Novatek NT36532E), so ShengNovatekTouch is not applicable.",
 ]
 completion = [
   "Firmware keys navigate the UniXNU menu, and XNU HID delivers calibrated multitouch and button events to iPadOS.",
 ]
 limits = [
-  "No XNU Goodix GT9966 touch or button driver is implemented yet.",
+  "Power and volume-up HID delivery remain unverified. Volume down and Goodix SPI contacts need separate qualification.",
 ]
 next_action = [
-  "Defer XNU touch/HID work until display and rootfs bring-up are underway.",
+  "Check APID ownership, key edges, accepted reports and resumed swaps after one short physical press.",
 ]
-evidence = []
+evidence = [
+  { kind = "source", reference = "package/Opd2515Input.cpp", result = "PMK8550 PON_HLOS power and volume-up using only the EE0 SPMI observer. Board register reference GuangYiDing/OPPO-Pad-Mini-macOS-Release 7b91041. HID interface fixture from UniXNU/UniXNU-sheng 57c106525f340cb869d4f6f98501bc7a1fcbc054." },
+]
 
 [[area]]
 id = "gpu"
