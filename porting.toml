@@ -274,7 +274,7 @@ next_action = [
   "Check APID ownership, key edges, accepted reports and resumed swaps after one short physical press.",
 ]
 evidence = [
-  { kind = "source", reference = "tests/goodix.cpp", result = "Host checks cover matrix warm-up, duplicate frames, center touch, ID continuity and lift reports. Physical calibration and HID delivery require the tablet." },
+  { kind = "source", reference = "tests/goodix.cpp", result = "Host checks parse report 3 to verify its 62-byte size and cover matrix warm-up, duplicate frames, center touch, ID continuity and lift reports. Physical calibration and HID delivery require the tablet." },
   { kind = "source", reference = "package/Opd2515Input.cpp", result = "PMK8550 PON_HLOS power and volume-up using only the EE0 SPMI observer. Board register reference GuangYiDing/OPPO-Pad-Mini-macOS-Release 7b91041. HID interface fixture from UniXNU/UniXNU-sheng 57c106525f340cb869d4f6f98501bc7a1fcbc054." },
 ]
 

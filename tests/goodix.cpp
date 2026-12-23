@@ -3,6 +3,19 @@
 #include "../package/Opd2515Goodix.h"
 
 int main() {
+    // Parse the report size and count globals just as the HID parser does.
+    unsigned bits = 0, width = 0, count = 0, id = 0;
+    for (size_t i = 0; i < sizeof(touchDescriptor);) {
+        unsigned tag = touchDescriptor[i++];
+        unsigned length = (tag & 3) == 3 ? 4 : tag & 3;
+        assert(i + length <= sizeof(touchDescriptor));
+        if (tag == 0x85) id = touchDescriptor[i];
+        if (tag == 0x75) width = touchDescriptor[i];
+        if (tag == 0x95) count = touchDescriptor[i];
+        if (tag == 0x81) bits += width * count;
+        i += length;
+    }
+    assert(id == 3 && bits == (sizeof(opd2515::Digitizer::Report) - 1) * 8);
     using namespace opd2515;
     static GoodixFrames frames;
     static uint8_t raw[GoodixFrames::bytes] = {0x80};
