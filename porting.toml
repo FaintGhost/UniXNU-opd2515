@@ -10,7 +10,7 @@ summary = "OPPO Pad mini (OPD2515 / OP6548L1, Qualcomm SM8845P Alor, 12 GiB / 25
 id = "configuration"
 status = "device-verified"
 components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
-paths = ["board.toml", "feeds.toml", "configs/**", "local.toml.example", ".github/**", ".gitignore", "porting.toml"]
+paths = ["board.toml", "feeds.toml", "configs/**", "local.toml.example", ".github/**", ".gitignore", ".gitattributes", "porting.toml"]
 inputs = [
   "Live hardware facts from OPD2515 / OP6548L1 (SM8845P / Alor, soc_id 727, 12 GiB RAM, 256 GiB UFS, Android 17 kernel 6.12.69-4k).",
   "Shared Format-2 SoC repository https://github.com/nansi00/UniXNU-sm8845-common pinned at commit 50a5a6748eb8843c608fe4f8d196279e2f378dd2 (with SM8845 MPIDR Aff2 8-core SMP fix) in feeds.toml.",
@@ -29,6 +29,7 @@ findings = [
   "CONFIG_XNU_CRYPTO_BOOTSTRAP=\"source\", CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y, CONFIG_XNU_DT_PANIC_REGION=y, and [kernel.prelink] regression_policy = \"\" produced a clean prelinked arm64e kernel.macho (95,764,480 B) on GitHub Actions macos-26.",
   "use_contiguous_hint=0 is required with 4 KiB kernel pages and native-4k-block-split.patch to pass arm_vm_prot_finalize(); without it the kernel asserts at arm_vm_init.c:1107 on va=0xfffffff007190000.",
   "QcomGeniSpi is compiled by the OPD2515 display archive for the opt-in Goodix transport.",
+  "Git treats the leading space before a tab on unified patch context lines as syntax. Source indentation checks are unchanged.",
   "The iPadOS 27 workflow installs the two reviewed 24A446 thread bindings from scripts/fileset-opd2515-24A446-symbols.json and archives the prelink report for host verification.",
 ]
 completion = [
