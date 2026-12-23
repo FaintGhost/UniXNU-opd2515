@@ -65,6 +65,7 @@ procedure = [
 ]
 findings = [
   "Stock OPPO ABL fastboot (serial 7b94398a) prints `Booting Normal Boot` and safely returns to fastboot when given a raw PE/COFF UniXNU.efi.",
+  "Report 3 shares its descriptor between the board package and the host length check, including ten six-byte contact slots.",
   "The touch row records GT9966 initialization stage, accepted frames, active contacts and IOHIDDevice report results.",
   "BootLog emits opt-in HID rows with PON APID, sample, transition, transport error and delivery counters for OPD2515.",
   "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
