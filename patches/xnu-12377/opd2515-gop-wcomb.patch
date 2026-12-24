@@ -1,0 +1,9 @@
+OPD2515 GOP resides in the reserved DRAM splash range. Match the phase 4 driver mapping.
+
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -2873,3 +2873,3 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ #else
+-				unsigned int flags = VM_WIMG_IO;
++				unsigned int flags = VM_WIMG_WCOMB;
+ #endif

@@ -12,7 +12,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
-from kernel_target import ARCH, IOS_VERSION, TRIPLE
+from kernel_target import ARCH, IOS_VERSION, TRIPLE, check_object
 
 BUILD = os.environ.get('UNIXNU_IPSW_BUILD') or '24A446'
 MACOS = os.environ.get('UNIXNU_XNU_TARGET') == 'macosx'
@@ -173,7 +173,40 @@ for i in range(BASE, len(slots)):
         header += f' virtual __attribute__((deprecated("Unclassified ABI: never call from source"))) void opaque{i}();\n'
 header += f'}};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)=={abi["instance_size"]},"Actual original instance extent");\n'
 (OUT / 'OriginalLegacyFramebufferABI.h').write_text(header)
-print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], text=True), end='')
+
+r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
+
+
+def compile_cpp(src, dst, extra=(), r=r):
+    cmd, args, i = [], r['arguments'], 0
+    while i < len(args):
+        value = args[i]
+        if value == r['file']:
+            cmd.append(str(src))
+        elif value == '-o':
+            cmd += ['-o', str(dst)]
+            i += 1
+        elif value in ('-MF', '-MT', '-MJ'):
+            i += 1
+        elif value == '-Xclang' and args[i + 1].startswith('-W'):
+            i += 1
+        elif not value.startswith('-W'):
+            cmd.append(value)
+        i += 1
+    cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
+            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
+    run(cmd, cwd=r['directory'])
+
+
+# The console and the phase 4 framebuffer alias the same reserved DRAM.
+gop_source = ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp'
+gop_code = gop_source.read_text()
+mapping = 'provider->mapDeviceMemoryWithIndex(0,kIOMapInhibitCache)'
+require(gop_code.count(mapping) == 1, 'Expected exactly one GOP framebuffer mapping')
+local_source = OUT / gop_source.name
+local_source.write_text(gop_code.replace(mapping, 'provider->mapDeviceMemoryWithIndex(0,kIOMapWriteCombineCache)'))
+compile_cpp(local_source, OUT / 'NativeLegacyDisplay.o', ['-I', str(gop_source.parent)])
+check_object((OUT / 'NativeLegacyDisplay.o').read_bytes(), 'NativeLegacyDisplay')
 
 
 def macho(data):
@@ -197,27 +230,34 @@ def macho(data):
 
 
 obj = OUT / 'NativeLegacyDisplay.o'
+def object_table(obj, symbol, count, exact=False):
+    raw = obj.read_bytes()
+    image = macho(raw)
+    st = next(p for c, p, _ in image['commands'] if c == 2)
+    sy, nsyms, strings, _ = struct.unpack_from('<4I', raw, st + 8)
+    symbols = []
+    for i in range(nsyms):
+        ix, kind, section, _, va = struct.unpack_from('<IBBHQ', raw, sy + i * 16)
+        symbols.append((raw[strings + ix:raw.index(b'\0', strings + ix)].decode(), va, kind))
+    vtable = next(va for name, va, _ in symbols if name == symbol)
+    entries = {}
+    for segment in image['segments']:
+        for sec in segment['sections']:
+            if sec['va'] <= vtable < sec['va'] + sec['size']:
+                ro, rc = struct.unpack_from('<2I', raw, sec['command_offset'] + 56)
+                for i in range(rc):
+                    offset, bits = struct.unpack_from('<2I', raw, ro + i * 8)
+                    if bits >> 27 & 1 and bits >> 25 & 3 == 3 and bits >> 28 == 11:
+                        word = struct.unpack_from('<Q', raw, sec['fileoff'] + offset)[0]
+                        entries[sec['va'] + offset] = (symbols[bits & 0xffffff][0], word)
+    entries_in_order = [entries.get(vtable + 16 + i * 8) for i in range(count)]
+    require(all(entries_in_order), f'{symbol}: missing authenticated method')
+    require(not exact or vtable + 16 + count * 8 not in entries, f'{symbol}: unexpected extra slot')
+    return symbols, entries_in_order
+
+
 raw = obj.read_bytes()
-image = macho(raw)
-st = next(p for c, p, _ in image['commands'] if c == 2)
-sy, count, strings, _ = struct.unpack_from('<4I', raw, st + 8)
-symbols = []
-for i in range(count):
-    ix, kind, section, _, va = struct.unpack_from('<IBBHQ', raw, sy + i * 16)
-    symbols.append((raw[strings + ix:raw.index(b'\0', strings + ix)].decode(), va, kind))
-vtable = next(va for name, va, _ in symbols if name == '__ZTV19NativeLegacyDisplay')
-entries = {}
-for segment in image['segments']:
-    for sec in segment['sections']:
-        if sec['va'] <= vtable < sec['va'] + sec['size']:
-            ro, rc = struct.unpack_from('<2I', raw, sec['command_offset'] + 56)
-            for i in range(rc):
-                offset, bits = struct.unpack_from('<2I', raw, ro + i * 8)
-                if bits >> 27 & 1 and bits >> 25 & 3 == 3 and bits >> 28 == 11:
-                    word = struct.unpack_from('<Q', raw, sec['fileoff'] + offset)[0]
-                    entries[sec['va'] + offset] = (symbols[bits & 0xffffff][0], word)
-compiled = [entries.get(vtable + 16 + i * 8) for i in range(len(slots))]
-require(all(compiled) and vtable + 16 + len(slots) * 8 not in entries, f'Exact owned {len(slots)}-entry vtable')
+symbols, compiled = object_table(obj, '__ZTV19NativeLegacyDisplay', len(slots), exact=True)
 for i, (name, word) in enumerate(compiled):
     require(word >> 63 and word >> 48 & 1 and word >> 49 & 3 == 0 and (word >> 32) & 0xffff == slots[i][1],
             f'Slot {i} ({name}) signed with IA, address diversity and original diversity {slots[i][1]:#x}')
@@ -238,7 +278,65 @@ require(pure <= set(owned), 'Every original abstract slot is implemented by the 
 undefined = {n for n, _, k in symbols if k == 1 and 'IOMobileFramebufferLegacy' in n}
 require(undefined <= set(bindings), 'Every original-class import is bound: ' + ', '.join(sorted(undefined - set(bindings))))
 
-DATA = {'__ZN25IOMobileFramebufferLegacy10gMetaClassE', '__ZTV25IOMobileFramebufferLegacy'}
+# The 24A446 source profile pins IOHIDFamily. Keep generated headers outside the checkout.
+import runpy
+import shutil
+
+KITS = ROOT / 'kits/opd2515'
+hid_path = ABI_PATH.with_name('hid-device-24A446.json')
+hid = json.loads(hid_path.read_text())
+require(hid['kernelcache_sha256'] == abi['kernelcache_sha256'] and int(hid['collection_slide'], 16) == slide,
+        'HID and display require the same kernelcache')
+family_src = ROOT / 'refer/IOHIDFamily'
+runpy.run_path(str(ROOT / 'scripts/prepare-storage-headers.py'))['pinned_source'](
+    family_src, 'e31e90a24c27ad6cbe981650d12a1a4124065b03')
+include = OUT / 'hid-include'
+for folder, dest in [('IOHIDFamily', 'hid'), ('IOHIDSystem/IOKit/hidsystem', 'hidsystem')]:
+    headers = include / 'IOKit' / dest
+    headers.mkdir(parents=True, exist_ok=True)
+    for path in (family_src / folder).glob('*.h'):
+        shutil.copyfile(path, headers / path.name)
+mac_sdk = Path(run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
+shutil.copyfile(mac_sdk / 'usr/include/TargetConditionals.h', include / 'TargetConditionals.h')
+sdk_headers = mac_sdk / 'System/Library/Frameworks/Kernel.framework/Versions/A/Headers'
+spi = ROOT / 'drivers/QcomGeniSpi'
+c_recipe = ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/osfmk/DEVELOPMENT/startup.o.json'
+c_record = json.loads(c_recipe.read_text().strip().rstrip(','))
+spi_flags = ['-I', str(spi), '-mgeneral-regs-only']
+compile_cpp(spi / 'GeniSpi.c', OUT / 'GeniSpi.o', spi_flags, c_record)
+compile_cpp(KITS / 'Opd2515Goodix.cpp', OUT / 'Opd2515Goodix.o', spi_flags)
+input_obj = OUT / 'Opd2515Input.o'
+compile_cpp(KITS / 'Opd2515Input.cpp', input_obj,
+            ['-I', str(include), '-idirafter', str(sdk_headers), '-mgeneral-regs-only'])
+hid_slots = [(int(t, 16), int(d, 16)) for t, d in hid['slots']]
+require(len(hid_slots) == 207 and int(hid['instance_size'], 16) == 208, '24A446 IOHIDDevice layout')
+hid_symbols, methods = object_table(input_obj, '__ZTV12Opd2515Input', len(hid_slots))
+bindings.update({name: int(target, 16) + slide for name, target in hid['bindings'].items()})
+for i, (name, word) in enumerate(methods):
+    target, diversity = hid_slots[i]
+    require(word >> 48 == 0x8001 and (word >> 32) & 0xffff == diversity,
+            f'HID slot {i} ({name}) differs from the original signature')
+    if '11IOHIDDevice' in name:
+        require(target != PURE_TARGET and bindings.setdefault(name, target + slide) == target + slide,
+                f'Invalid inherited HID method {name}')
+# Superclass calls use the discriminator of the introducing declaration.
+introduced_by = {
+    '__ZN11IOHIDDevice5startEP9IOService': '_ZN9IOService5startEPS_',
+    '__ZN11IOHIDDevice4stopEP9IOService': '_ZN9IOService4stopEPS_',
+    '__ZN11IOHIDDevice4freeEv': '_ZN8OSObject4freeEv',
+}
+for name, _, kind in hid_symbols:
+    if kind != 1 or '11IOHIDDevice' not in name or name in bindings:
+        continue
+    signature = discriminator(introduced_by.get(name, name[1:]))
+    matches = [t for t, d in hid_slots if d == signature]
+    require(len(matches) == 1 and matches[0] != PURE_TARGET, f'Unclassified HID import {name}')
+    bindings[name] = matches[0] + slide
+require('__ZN11IOHIDDevice10handleOpenEP9IOServicejPv' in bindings, 'Missing HID handleOpen')
+print('Verified all 207 IOHIDDevice slots and imports')
+
+DATA = {'__ZN25IOMobileFramebufferLegacy10gMetaClassE', '__ZTV25IOMobileFramebufferLegacy',
+        '__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice'}
 text, addresses = '.text\n.p2align 2\n', ''
 for name, va in sorted(bindings.items()):
     target = f'{va:#x}'
@@ -253,34 +351,12 @@ sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'original-bindings.S', '-o', OUT / 'original-bindings.o'])
 run(['xcrun', 'clang', '-target', TRIPLE, '-isysroot', sdk, '-c', OUT / 'original-addresses.S', '-o', OUT / 'original-addresses.o'])
 llvm = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin'
+input_late = OUT / 'Opd2515Input.late.o'
+run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_Opd2515Input.cpp',
+     input_obj, input_late])
 late = OUT / 'NativeLegacyDisplay.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
 
-r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
-
-
-def compile_cpp(src, dst, extra=()):
-    cmd, args, i = [], r['arguments'], 0
-    while i < len(args):
-        value = args[i]
-        if value == r['file']:
-            cmd.append(str(src))
-        elif value == '-o':
-            cmd += ['-o', str(dst)]
-            i += 1
-        elif value in ('-MF', '-MT', '-MJ'):
-            i += 1
-        elif value == '-Xclang' and args[i + 1].startswith('-W'):
-            i += 1
-        elif not value.startswith('-W'):
-            cmd.append(value)
-        i += 1
-    cmd += ['-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
-            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
-    run(cmd, cwd=r['directory'])
-
-
-KITS = ROOT / 'kits/opd2515'
 source = KITS / 'LegacyDisplayProbe.cpp'
 compile_cpp(source, OUT / 'LegacyDisplayProbe.o')
 
@@ -367,9 +443,12 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
-     OUT / 'KeyStoreProbe.o', keyevents_late])
+     OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o'])
 
 sources = [
+    spi / 'GeniSpi.c', spi / 'GeniSpi.h', KITS / 'Opd2515Goodix.cpp', KITS / 'Opd2515Goodix.h',
+    KITS / 'goodix/Opd2515TouchProto.h', KITS / 'goodix/Opd2515TouchHbp.h',
+    KITS / 'Opd2515Input.cpp', KITS / 'Opd2515Buttons.h', hid_path, local_source,
     ROOT / 'drivers/GopFramebuffer/NativeLegacyDisplay.cpp',
     ROOT / 'drivers/GopFramebuffer/NativeLegacyRequest.h',
     ROOT / 'drivers/GopFramebuffer/NativeGOPPresenter.cpp',

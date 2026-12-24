@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.sh text eol=lf
+# Unified diff context prefixes a tab-indented source line with one space.
+*.patch whitespace=-space-before-tab,-blank-at-eol,-blank-at-eof

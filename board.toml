@@ -31,15 +31,17 @@ include = [
   "ShengUfs",
   "RamBlock",
   "GopFramebuffer",
+  "QcomGeniSpi",
   "AppleKeyStoreState",
 ]
 
 [userdata]
-# Dedicated Triple-Boot iPadOS partition p18 (`unixnu_ipados`) on 256 GiB Samsung UFS 4.0 LUN 0:
-#   4096-byte logical/hw sectors: LBA 51,302,912 .. 61,853,439 (43,214,962,688 B = 40.25 GiB).
+# Dedicated iPadOS partition p16 (`unixnu_ipados`) on this 512 GiB Samsung UFS 4.0 LUN 0:
+#   4096-byte logical/hw sectors: LBA 113,782,528 .. 124,333,823 (43,218,108,416 B = 40.25 GiB).
+#   Carved from the tail of p15 `userdata` (LBA 4,379,372 .. 113,782,527, 448,115,326,976 B).
 #   Our adapted ShengUfs RootLayout.h is strictly locked to GPT name "unixnu_ipados".
-first_lba = 51302912
-last_lba = 61853439
+first_lba = 113782528
+last_lba = 124333823
 lba_bytes = 4096
 
 [kernel]
@@ -69,6 +71,9 @@ archives = [
   "build-opd2515-legacy-display-27.py",
   "build-fileset-release-reference.py --tree . --lto",
 ]
+
+[kernel.embedded_components]
+QcomGeniSpi = "build-opd2515-legacy-display-27.py"
 
 [kernel.prelink]
 # Disable sheng-calibrated regression gate while GPU/display/UFS archives are excluded during bring-up.

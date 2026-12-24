@@ -10,7 +10,7 @@ summary = "OPPO Pad mini (OPD2515 / OP6548L1, Qualcomm SM8845P Alor, 12 GiB / 25
 id = "configuration"
 status = "device-verified"
 components = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
-paths = ["board.toml", "feeds.toml", "configs/**", "local.toml.example", ".github/**", ".gitignore", "porting.toml"]
+paths = ["board.toml", "feeds.toml", "configs/**", "local.toml.example", ".github/**", ".gitignore", ".gitattributes", "porting.toml"]
 inputs = [
   "Live hardware facts from OPD2515 / OP6548L1 (SM8845P / Alor, soc_id 727, 12 GiB RAM, 256 GiB UFS, Android 17 kernel 6.12.69-4k).",
   "Shared Format-2 SoC repository https://github.com/nansi00/UniXNU-sm8845-common pinned at commit 50a5a6748eb8843c608fe4f8d196279e2f378dd2 (with SM8845 MPIDR Aff2 8-core SMP fix) in feeds.toml.",
@@ -28,6 +28,9 @@ findings = [
   "Live ADB inspection confirmed the unit reports model OPD2515 / device OP6548L1 with 12 GiB RAM and 256 GiB UFS (different userdata LBA range than 512 GiB units).",
   "CONFIG_XNU_CRYPTO_BOOTSTRAP=\"source\", CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y, CONFIG_XNU_DT_PANIC_REGION=y, and [kernel.prelink] regression_policy = \"\" produced a clean prelinked arm64e kernel.macho (95,764,480 B) on GitHub Actions macos-26.",
   "use_contiguous_hint=0 is required with 4 KiB kernel pages and native-4k-block-split.patch to pass arm_vm_prot_finalize(); without it the kernel asserts at arm_vm_init.c:1107 on va=0xfffffff007190000.",
+  "QcomGeniSpi is compiled by the OPD2515 display archive for the opt-in Goodix transport.",
+  "Git treats the leading space before a tab on unified patch context lines as syntax. Source indentation checks are unchanged.",
+  "The iPadOS 27 workflow installs the two reviewed 24A446 thread bindings from scripts/fileset-opd2515-24A446-symbols.json and archives the prelink report for host verification.",
 ]
 completion = [
   "board.toml, feeds.toml, and porting.toml parse cleanly and pass unixnu status --json and porting-record.py check.",
@@ -63,6 +66,12 @@ procedure = [
 ]
 findings = [
   "Stock OPPO ABL fastboot (serial 7b94398a) prints `Booting Normal Boot` and safely returns to fastboot when given a raw PE/COFF UniXNU.efi.",
+  "The board worker waits for the first retired display swap before touch calibration and only acknowledges the GT9966 frame register at 0x1036c.",
+  "Report 3 shares its descriptor between the board package and the host length check, including ten six-byte contact slots.",
+  "The touch row records GT9966 initialization stage, accepted frames, active contacts and IOHIDDevice report results.",
+  "Only full matrix DMA reads sleep once on the first incomplete poll. Header, ACK and initialization transfers keep their original delay.",
+  "Stages 20 through 24 isolate SMMU geometry and stream checks, CB79 inspection, bank programming, stream installation and GENI setup. Stages 31 through 34 distinguish device confirmation, firmware, IC information and frame geometry.",
+  "BootLog emits opt-in HID rows with PON APID, sample, transition, transport error and delivery counters for OPD2515.",
   "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
   "Always enter a fresh BDS Fastboot session before sending a 208 MiB image; reusing a long-idle BDS session after a prior 208 MiB boot dropped USB mid-transfer into 900E.",
   "With 208 MiB boot-ipados27.img, UniXNU v0.1.0 mounted the FAT payload, loaded DarwinBoot.efi (`drivers 1 loaded / 0 failed`), validated kernel.macho (95.7 MB) + ADT + v2 TrustCache, exited boot services at CurrentEL 1 (pa=0x9C0004000, owned=0x180000000, video=0xFC800000 1680x2520), and handed off cleanly to XNU.",
@@ -90,6 +99,7 @@ paths = ["dts/opd2515.dts", "configs/opd2515_ipados27_defconfig", "configs/opd25
 inputs = [
   "8x Qualcomm Oryon cores (implementer 0x51, part 0x002): 6x cluster0 (0x0..0x500) + 2x cluster1 (0x10000..0x10100).",
   "GICv3 at 0x17000000 (GICD) and 0x17080000 (GICR, stride 0x40000, #interrupt-cells = 3), PSCI 1.0 (smc), 19.2 MHz generic timer.",
+  "The OPD2515 console mapping uses VM_WIMG_WCOMB for the reserved GOP DRAM via opd2515-gop-wcomb.patch.",
   "All 8 cores report paca and pacg in Linux /proc/cpuinfo under Gunyah EL2.",
 ]
 configuration = [
@@ -102,6 +112,10 @@ procedure = [
 ]
 findings = [
   "SM8845 GICv3 base (0x17000000 / 0x17080000) and #interrupt-cells (3) differ from SM8550 (0x17100000 / 0x17180000, 4 cells).",
+  "24A446 libsystem_kernel passes size 0x100 with extension pointers at 0xc8. XNU 12377 reads its older offsets, treating the crash count and throttle timeout at 0xb4 as workloop limits. The board converts the new layout on copyin and preserves actual limits.",
+  "The 24A446 system stores 52 application bundles below the sealed /private/var/staged_system_apps. Mount a read-only union before Data covers that directory. Use bindfs file-ID lookup for LaunchServices.",
+  "With 47-bit TTBR0 and 38-bit TTBR1 the 24A446 launchd reaches boot tasks on OPD2515. The earlier 38-bit user build faulted in Objective-C class realization.",
+  "A later PID 1 SIGABRT traces to the public Lockdown Mode state lookup. Build 51302145162 registers security.mac.lockdown_mode_state_public with the same read-only integer handler and backing state as the existing OID. The next device run reached user service startup without the previous abort.",
   "Device-verified: arm64e EL1 PAC key registers and pointer authentication do NOT trap under Gunyah EL2 on SM8845P Oryon; XNU 12377.121.6 boots cleanly through ArmCpu, GICv3, CoreCrypto POST, AMFI, IOKit, APFS, and bsd_init to IOFindBSDRoot.",
   "When smp=0 and secondary CPU nodes are present in ADT, ArmCpu::probe() declines cpu1..cpu5 and prelinked AppleARMCPU (IOProbeScore 100) claims them, consuming ml_processor_register slots and causing `ArmCpu: CPU 0 registration failed: 5 @ArmCpu.cpp:662`.",
   "Device-verified 8/8 SMP: with sm8845-mpidr-aff2.patch + `smp=1 armcpu-self-ipi=1`, OPD2515 reported `topo=8 real=8 online=8/8` across both clusters (`cl=0` 0x0..0x500 and `cl=1` 0x10000..0x10100), with live architectural timer interrupts (`timer=10, 4`) and GICv3 SGI IPIs delivered on all 8 cores (`ipi=2, 6, 7, 8, 1, 1, 1, 1`).",
@@ -141,6 +155,7 @@ procedure = [
   "Compile hardware.dtb with dtc, generate ADT, and verify XNU pmap/MMU initialization through Stage 5 on hardware.",
 ]
 findings = [
+  "The optional SPI4 driver requires a 32 KiB contiguous buffer within the DMA address width. Its matrix and filter state live on the heap.",
   "The 0x980000000..0xB00000000 window has zero overlap with all 69 fixed /reserved-memory regions in live FDT.",
   "Device-verified: DarwinBoot placed XNU at pa=0x9C0004000 (owned=0x180000000); XNU enabled MMU (4 KiB granule) and managed pages=0x17447e (free=0x1734bf) cleanly through arm_vm_init, arm_vm_prot_finalize, IOKit, APFS, and bsd_init without faulting on Gunyah or firmware reserved memory.",
   "First post-MMU boot hit arm_vm_init.c:1107 ARM_PTE_HINT assertion in arm_vm_prot_finalize on va=0xfffffff007190000; passing use_contiguous_hint=0 resolved it cleanly.",
@@ -168,33 +183,45 @@ components = ["ShengUfs", "RamBlock", "VirtioMmioBlock", "VerifiedRoot"]
 paths = ["board.toml", "drivers/ShengUfs/**", "package/SourceStorage.cpp", "package/SourceRootPolicies.cpp", "package/SourceRootBinding.cpp", "scripts/build-sheng-source-storage.py", "scripts/policies/ipados-27.0.1-24A446/**", "patches/xnu-12377/opd2515-smp-report.patch", "docs/evidence/live-hardware-inventory.txt", "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", "docs/evidence/xnu-ipados27-ufs-gpt-readonly-pass.jpg"]
 inputs = [
   "UFS host controller /soc/ufshc@1d84000 (UFSHCI 4.0, ICE 0x1d88000, MCQ 0x1da0000, SPI 265), PHY /soc/ufsphy_mem@1d80000 (qcom,ufs-phy-qmp-v4-canoe), APPS SMMU 0x15000000 (SID 0x60, 36-bit IOVA, dma-coherent).",
-  "Dedicated Triple-Boot iPadOS partition p18 unixnu_ipados (/dev/block/sda18): 4096-byte sectors, first_lba = 51302912, last_lba = 61853439 (40.25 GiB).",
+  "The 256 GB reference board uses p18. This 512 GB unit uses p16 unixnu_ipados (/dev/block/sda16), 4096-byte sectors, first_lba = 113782528, last_lba = 124333823 (40.25 GiB).",
   "Owner-signed VerifiedRoot headers and SHNGROOT v2 image for iPadOS 27.0.1 (24A446) OS + SystemOS.",
 ]
 configuration = [
   "drivers/ShengUfs adapts ShengUfs for SM8845P: RootLayout.h locks exclusively to GPT partition unixnu_ipados, SmmuTakeover.h adopts firmware VA64 bypass on SMR[0]->cb0 without triggering SBFES, and NativeUfs.cpp issues DME_HIBER_EXIT (0x18) + IS.UHXS wait before starting UTP transfers.",
-  "board.toml [userdata] records p18 unixnu_ipados 4K LBA bounds (51302912..61853439) and enables native-source-storage=1 native-ufs-root=1 data-persist=2.",
+  "board.toml [userdata] records the measured 512 GB unit's LBA bounds. Boot arguments include native-source-storage=1 native-ufs-root=1 data-persist=2.",
 ]
 procedure = [
   "Verify read-only UFS 4.0 Hibern8 exit, NOP OUT, START STOP UNIT wake, INQUIRY, READ CAPACITY (16), LBA 1 GPT read, and 36-bit HLOS DMA on hardware.",
-  "Build arm64e XNU with SM8845P ShengUfs + SourceStorage + RamBlock + VerifiedRoot policies and verify APFS OS/SystemOS/Data mount from p18 unixnu_ipados.",
+  "Build arm64e XNU with SM8845P ShengUfs + SourceStorage + RamBlock + VerifiedRoot policies and verify APFS OS/SystemOS/Data mount from unixnu_ipados.",
 ]
 findings = [
+  "The UFS driver reserves the top context bank for shared peripheral use. The touch driver checks the QUP1 stream for conflicts before configuration.",
   "Device-verified UFS 4.0 HS-G5 handoff (commit 3672243): UEFI leaves UFSHCI 4.0 in Legacy SDB mode with UniPro Hibern8 active and APPS SMMU SMR[0]=0x80000060 -> cb0 (CBAR=0x1f000, CBA2R=1 VA64, SCTLR=0x0a9f00e0 M=0 bypass).",
   "Device-verified read-only SCSI & 36-bit HLOS DMA (commit 3672243): DME_HIBER_EXIT (0x18) + IS.UHXS (0x20) cleanly woke HS-G5 (`h8exit=0x0(uhxs=1) g=5/5`), START STOP UNIT woke SAMSUNG KLUEG4RHKF-F0H1 from mode=0x33 to 0x11, CAP16 returned last_lba=61853695 blk=4096, LBA 1 read `EFI PART`, and 36-bit HLOS DRAM DMA at pa=0x8c4969000 succeeded with ocs=0x0, is=0x0, gfsr=0x0.",
   "Moving SMR[0] from cb0 to cb79 without global SMMU TLBIALLNSNH caused SBFES (0x20000); adopting firmware's clean VA64 bypass cb0 avoids SBFES entirely.",
   "First Stage 6b/7 boot (Run #49992689624) reached IOFindBSDRoot cleanly without calling ShengUfs because bsd_init lacked a call to native_source_storage_start() and dts/opd2515.dts left &ufs disabled. Added patches/xnu-12377/opd2515-source-storage.patch and enabled &ufs in dts/opd2515.dts (verified green on CI Run #50009508974 and #50042518892).",
 ]
 completion = [
-  "XNU UFS driver initializes ufshc@1d84000, reads GPT cleanly, and mounts the configured iPadOS root volume from p18 unixnu_ipados without touching Android or macOS partitions.",
+  "XNU UFS driver initializes ufshc@1d84000, reads GPT cleanly, and mounts the configured iPadOS root volume from unixnu_ipados without touching Android or macOS partitions.",
 ]
 limits = [
-  "Read-only UFS 4.0 HS-G5 SCSI/GPT/36-bit HLOS DMA is device-verified; full ShengUfs + SourceStorage APFS root/SystemOS/Data mount is built and awaiting first hardware boot test.",
+  "The 512 GB unit resumed Data without reset, preserving both original trace files and all first-boot page mappings. Only one normal resume cycle has been verified.",
 ]
 next_action = [
-  "Boot the Stage 6b/7 kernel with root-policies.bin and the 22 GiB iPadOS Data seed to verify APFS root mount and launchd startup.",
+  "Continue checking for disk2s1 write errors on later boots. Keep the same Data seed and reserve.",
 ]
 evidence = [
+  { kind = "device", reference = "docs/evidence/ipados27-exec-512.md", command = "Read p16 and compare the seed and the checksummed APFS descriptor ring after Normal Boot", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "First readback at generation 1 and xid 192. Normal resume kept generation 1, both earlier traces and all 60,912 prior page mappings. Verified 65 runs and xid 1585 on readback." },
+  { kind = "device", reference = "docs/evidence/ipados27-disk2-flush.png", command = "Review the first Data boot console", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "Following one authorized first initialization, the console shows disk2 APFS transaction flush statistics. Resume remains unverified." },
+  { kind = "device", reference = "docs/evidence/ipados27-launchd-services.png", command = "fastboot boot out/boot-ipados27-va47-lockdown.img", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "User services run beyond the previous PID 1 abort. disk2 reports repeated failures. Read-only Android checks subsequently confirmed an empty Data window before first initialization." },
+  { kind = "host", reference = "docs/evidence/ipados27-exec-512.md", command = "UNIXNU_PANIC_DATA=1 UNIXNU_PANIC_USER_BT=1 bash .tools/pack_thread_imports.sh .tools/artifacts/run-51302145162/kernel.macho", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "Both Lockdown Mode sysctls register read-only access to the same state. GBL accepted the diagnostic image." },
+  { kind = "device", reference = "docs/evidence/ipados27-va47-bt.png", command = "fastboot boot out/boot-ipados27-va47-bt.img", revision = "47521950e57e9fe4d363a0486be9412cb5d2d35e", result = "UMD_INIT completes. PID 1 aborts in the libsystem_darwin Lockdown Mode state lookup. APFS reports disk2s1 cluster_push errors." },
+  { kind = "device", reference = "docs/evidence/ipados27-va47-abort.png", command = "fastboot boot out/boot-ipados27-va47.img", revision = "47521950e57e9fe4d363a0486be9412cb5d2d35e", result = "The 47-bit boot passes libobjc. MKB_INIT finishes and launchd runs usermanagerd[13]. PID 1 exits on SIGABRT with PC and LR in the pthread_kill path." },
+  { kind = "host", reference = "docs/evidence/ipados27-exec-512.md", command = "bash .tools/pack_thread_imports.sh .tools/artifacts/run-51294210705/kernel.macho", revision = "47521950e57e9fe4d363a0486be9412cb5d2d35e", result = "47/38 user/kernel VA widths, six thread imports, 213 board adapter targets and seven FAT payload files checked. GBL accepted the RAM boot." },
+  { kind = "device", reference = "docs/evidence/ipados27-el0-screen.png", command = "fastboot boot out/boot-ipados27-el0.img", revision = "219cf1f9f7da14c04d6e5ed2fafe2b6c5bde7f92", result = "The EL0 probe shows an initproc SIGSEGV. Reconstructed FAR, x0 and x19 agree, and the low 38 bits match the slid SystemOS Objective-C class target. See docs/evidence/ipados27-exec-512.md." },
+  { kind = "device", reference = "docs/evidence/ipados27-initproc-11.png", command = "fastboot boot out/boot-ipados27-thread-imports.img", revision = "219cf1f9f7da14c04d6e5ed2fafe2b6c5bde7f92", result = "The locally rebound image passed the sandbox call and reached a user abort followed by initproc exit namespace 2 subcode 0xb (SIGSEGV)." },
+  { kind = "device", reference = "docs/evidence/ipados27-exec-panic.png", command = "fastboot boot out/boot-ipados27.img", revision = "219cf1f9f7da14c04d6e5ed2fafe2b6c5bde7f92", result = "Initial exec reached the sandbox hook and panicked at return address 0xfffffff00aa7bd74 via an unbound thread_tid import on the 512 GB unit." },
+  { kind = "host", reference = "docs/evidence/ipados27-exec-512.md", command = "python3 -B .tools/rebind_thread_tid.py && bash .tools/pack_thread_imports.sh", revision = "219cf1f9f7da14c04d6e5ed2fafe2b6c5bde7f92", result = "Local workspace repack of CI run 51255822932 verified six import changes and seven FAT files." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-ufs-smmu-probe-live.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "d0bc56676deb229928931fbaa9f84226420d38db", result = "Read-only probe confirmed UFSHCI 4.0 Legacy SDB handoff (ver=0x400, hce=1, hcs=0x10f, cfg=0, utrlba=0xd48d7000) and APPS SMMU 0x15000000 geometry (idr1=0x60000050, idr2=0x5211, SMR[0]=0x80000060)." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-ufs-gpt-readonly-pass.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "36722434f41eb2743e2c70c44cf8d009905d7543", result = "Device-verified UFSHCI 4.0 HS-G5 Hibern8 exit, NOP OUT, SSU wake (0x33->0x11), INQUIRY (SAMSUNG KLUEG4RHKF-F0H1), CAP16 (last_lba=61853695, blk=4096), LBA 1 GPT read (EFI PART), and 36-bit HLOS DRAM DMA (pa=0x8c4969000, ocs=0x0, gfsr=0x0)." },
 ]
@@ -215,6 +242,9 @@ procedure = [
   "Build NativeLegacyDisplay + NativeGOPPresenter bound against legacy-display-24A446.json and verify IOMobileFramebufferLegacy scanout on the 1680x2520 GOP framebuffer.",
 ]
 findings = [
+  "The board driver builder links the touch transport and registers a separate display-integrated digitizer on request.",
+  "The first unlock boot completed all 282 submitted swaps. W281 to W282 took 43.15 seconds despite additional accepted HID reports. Trace Preferences and iconservicesagent separately.",
+  "The phase 4 driver and XNU video console use write combining for the same reserved DRAM. The board no longer forces the text screen after acquisition.",
   "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000; UEFI, DarwinBoot, panic_screen, and XNU scrolling framebuffer text console are already verified on hardware.",
   "Passing offline-mobile-graphics-client=1 on iPadOS 27 (24A446) panicked inside offline-component-load-probes.patch with `wrong externalMethod for IOUserClient2022 @IOUserClient.cpp:6640`. Removing offline-mobile-graphics-client=1 while keeping offline-mobile-graphics-load=1 + offline-legacy-register=1 resolved the panic and allowed IOMobileFramebufferLegacy::start() to register and create the 1680x2520 default surface (`opd2515-fb: default surface ... status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`).",
 ]
@@ -222,12 +252,18 @@ completion = [
   "UEFI/DarwinBoot and XNU panic screen render cleanly on the 1680x2520 framebuffer, followed by GopFramebuffer scanout and backlight control.",
 ]
 limits = [
-  "GopFramebuffer / NativeLegacyDisplay is integrated for CPU-presented GOP scanout; hardware testing with iPadOS userland and backlight/DPU scanout remain in progress.",
+  "Both graphical tests show SpringBoard requesting display off after six seconds of inactivity. UI processes survive blanking. Wake, touch and panel backlight control remain unverified.",
 ]
 next_action = [
-  "Boot iPadOS 27 userland with GopFramebuffer enabled and verify BackBoardd/SpringBoard presentation on the 1680x2520 framebuffer.",
+  "Keep the console and phase 4 GOP mappings consistent in the next build. Test wake and return to active swaps using real HID input, preserving Data.",
 ]
 evidence = [
+  { kind = "device", reference = "docs/evidence/ipados27-gop60-lockscreen.png", command = "Compare video frames 30, 134 and 162 at 30 fps", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "The lock screen clock disappears while the bottom prompt remains for another 28 frames, followed by a black display." },
+  { kind = "device", reference = "docs/evidence/ipados27-exec-512.md", command = "fastboot boot out/boot-ipados27-gop60-wc.img", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "232 copies and four blanks retired. Median of the first 32 copies was 1321.5 us. Unified logs confirm the idle timer expired after six seconds on both builds. Data resumed at xid 2046." },
+  { kind = "device", reference = "docs/evidence/ipados27-exec-512.md", command = "fastboot boot out/boot-ipados27-gop60-groups.img", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "SHLOG recorded 114 slots, 13 copies, two blank fills and 15 completed swaps. SpringBoard 222 and backboardd 65 remain across blanking. Data resumed, xid 1823." },
+  { kind = "device", reference = "docs/evidence/ipados27-exec-512.md", command = "fastboot boot out/boot-ipados27-gop60-log.img", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "GBL canoe accepted the GOP60 image with log=1 boot-ui-trace=1 and no Data reset. DarwinEnter green square visible over the retained menu. The operator later saw the Apple logo and a brief lock screen. SHLOG recorded a black fill followed by powerstate 0 and over 290 seconds of further XNU activity. The initiating event is unknown." },
+  { kind = "device", reference = "docs/evidence/ipados27-first-data-services.txt", command = "Compare the three later photos with paired inline launchd strings in the first Data volume's Persist log", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "SpringBoard PID 239 enters running, exits after 22,668 ms with SIGKILL and is replaced by PID 261. Repeated SpringBoard and backboardd exits recorded. No frame confirmed." },
+  { kind = "device", reference = "docs/evidence/ipados27-springboard-spawn.png", command = "Review the first Data boot launchd console", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "launchd starts spawning SpringBoard in user/501. No PID or rendered frame is visible in the two samples." },
   { kind = "source", reference = "docs/evidence/live-hardware-inventory.txt", result = "Documents BOE XN254_P_D_A0040 1680x2520 panel and cont_splash_region at 0xFC800000 + 0x2B00000." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-fbconsole-verbose-log.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "0ec6ad31004a63a6b01919f7c99aeba116bde4b0", result = "Verified continuous GOP framebuffer handoff and live scrolling XNU text console on the 1680x2520 display; GopFramebuffer LegacyDisplay integration is prepared for userland presentation." },
   { kind = "device", reference = "docs/evidence/xnu-ipados27-iomfb-legacy-surface-pass.jpg", command = "fastboot boot out/boot-ipados27.img", revision = "18d5124ea6b6a8ef59b1a6d87f17b29aec31a700", result = "Device-verified IOMobileFramebufferLegacy::start() and opd2515-fb default surface creation on hardware (`status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`) after removing offline-mobile-graphics-client=1." },
@@ -235,32 +271,42 @@ evidence = [
 
 [[area]]
 id = "input"
-status = "planned"
-components = []
-paths = ["board.toml", "docs/evidence/live-hardware-inventory.txt"]
+status = "implemented"
+components = ["QcomGeniSpi"]
+paths = ["board.toml", "docs/evidence/live-hardware-inventory.txt", "package/Opd2515Input.cpp", "package/Opd2515Buttons.h", "scripts/hid-device-24A446.json", "tests/buttons.cpp", "package/goodix/**", "package/Opd2515Goodix.*", "tests/goodix.cpp"]
 inputs = [
   "Touch controller: Goodix GT9966 (/soc/goodix_gt9966@0, SPI hbp_spi) with OPPO Pencil 3 stylus support.",
   "Physical keys: pmic_pwrkey, pmic_resin, gpio-keys.",
 ]
 configuration = [
-  "board.toml [adt.buttons] declares hold, voldown, and volup button names; XNU touch/HID components remain disabled for initial bring-up.",
+  "opd-buttons=1 starts the board Consumer Control device after phase 4 display startup. log-input=1 selects the HID rows in a diagnostic boot.",
 ]
 procedure = [
-  "Use firmware ConIn volume/power keys for UniXNU menu navigation during bring-up; develop or adapt a Goodix GT9966 SPI driver after userland boots.",
+  "Test the button-only RAM image first. For touch, keep the panel clear during calibration, then test a single swipe and inspect the per-boot HID and display records.",
 ]
 findings = [
+  "Goodix transport and matrix processing adapted from GuangYiDing/OPPO-Pad-Mini-macOS-Release 2cae5f8ce1618bdc926a9f8b203f816f00e581e6. Separate report 3 follows UniXNU/ShengHidInput 1140614. Use opd-buttons=1 first. Adding opd-touch=1 enables SPI4, rail, DMA and touch reports.",
   "OPD2515 uses Goodix GT9966 over SPI (not Novatek NT36532E), so ShengNovatekTouch is not applicable.",
+  "The 512 GB unit unlocked by swipe with f7f0c32. CB79 reported disabled SCTLR 0x15204308 with no owner. 17546 frames and 530 accepted reports, no read errors. Sustained Settings interaction remains unresolved.",
+  "On the 512 GB unit build 51365520242 restored presentation. AppleUserHIDEventDriver opened GT9966 as usage 13/4. Both rails, S4 clock and a contiguous 32 KiB buffer succeeded, then stage -2 with zero frames. The old check rejected any residual SCTLR flags. Only initialize an unoccupied CB79 with SCTLR.M clear, and verify all register writes before SPI.",
+  "First Goodix boot 0x5651ac0b remained alive without a swap. Touch stage -10 means the worker timed out before touching SPI. Build 51365520242 keeps the same menu and corrects spawn attributes.",
+  "The two checked RAM images preserve the same 22 GiB seed and write-combining mappings. Build 51348794481 is button-only. Build 51356541338 adds the Goodix worker and a separate digitizer.",
+  "The 24A446 IOHIDDevice fixture matches all 207 original slots. The prelinked kernel preserves authentication metadata across 57 original and 150 remapped targets.",
 ]
 completion = [
   "Firmware keys navigate the UniXNU menu, and XNU HID delivers calibrated multitouch and button events to iPadOS.",
 ]
 limits = [
-  "No XNU Goodix GT9966 touch or button driver is implemented yet.",
+  "The operator confirmed repeated lock-screen wake. SHLOG 0x4b74e650 recorded five key presses followed by display-on requests and further swaps. Volume-up UI response, volume down and Goodix SPI contacts are unverified.",
 ]
 next_action = [
-  "Defer XNU touch/HID work until display and rootfs bring-up are underway.",
+  "Capture the CB79 register state, GENI loopback, confirmed controller identity, frame and report counts, and visible swipe response.",
 ]
-evidence = []
+evidence = [
+  { kind = "source", reference = "docs/evidence/ipados27-exec-512.md", result = "APID 578 on the 512 GB unit. The input service accepted all 24 transitions with no transport errors. Repeated physical wake was observed. Touch qualification is pending." },
+  { kind = "source", reference = "tests/goodix.cpp", result = "Host checks parse report 3 to verify its 62-byte size and cover sequence wrap, reordered contacts, matrix warm-up, duplicate frames, center touch, ID continuity and lift reports. Physical calibration and HID delivery require the tablet." },
+  { kind = "source", reference = "package/Opd2515Input.cpp", result = "PMK8550 PON_HLOS power and volume-up using only the EE0 SPMI observer. Board register reference GuangYiDing/OPPO-Pad-Mini-macOS-Release 7b91041. HID interface fixture from UniXNU/UniXNU-sheng 57c106525f340cb869d4f6f98501bc7a1fcbc054." },
+]
 
 [[area]]
 id = "gpu"
@@ -350,9 +396,9 @@ evidence = []
 id = "power"
 status = "planned"
 components = ["AppleKeyStoreState"]
-paths = ["board.toml", "package/KeyStoreProbe.cpp", "docs/evidence/live-hardware-inventory.txt"]
+paths = ["board.toml", "package/KeyStoreProbe.cpp", "package/Opd2515BatteryPoll.h", "package/Opd2515BatteryLink.h", "package/Opd2515SoccpBattery.h", "package/qcom/**", "tests/battery.cpp", "tests/battery-link.cpp", "docs/evidence/live-hardware-inventory.txt"]
 inputs = [
-  "PSCI 1.0 (smc) under Gunyah EL2; Qualcomm PMIC/RPMh/ADSP battery manager.",
+  "PSCI 1.0 (smc) under Gunyah EL2. The 512 GB unit exposes PMIC_RTR_SOCCP_APPS under the SOCCP remote processor for battery reporting.",
 ]
 configuration = [
   "adt.defaults sets sleep-disabled = 1 and vmm-present = 1 for bring-up stability.",
@@ -361,6 +407,8 @@ procedure = [
   "Keep sleep disabled during bring-up; verify PSCI reset/shutdown first, then add RPMh/battery telemetry.",
 ]
 findings = [
+  "Goodix initialization requests the two touch rails only under opd-touch=1. Their voltages match the 512 GB device tree.",
+  "The operator reported an inaccurate battery indicator. Android showed 99% on USB after returning from the button test. The input kernels lack an SOCCP BATTMGR client.",
   "PSCI uses smc; Gunyah owns EL2 power management.",
 ]
 completion = [
@@ -371,14 +419,18 @@ limits = [
 ]
 next_action = [
   "Verify PSCI reset/poweroff during kernel entry testing.",
+  "Attach the tested GLINK client to the prebooted SOCCP, compare fresh properties with the Android gauge and publish valid snapshots through IOPMPowerSource.",
 ]
-evidence = []
+evidence = [
+  { kind = "source", reference = "tests/battery-link.cpp", result = "Synthetic APPS/19 SMEM, delayed RX and paired GLINK FIFOs check seven GETs on PMIC_RTR_SOCCP_APPS. Timeouts and broken links preserve the last complete sample. Device transport remains unverified." },
+  { kind = "source", reference = "tests/battery.cpp", result = "Host checks cover mismatched and truncated replies, errors, hundredths of a percent near empty, voltage and current. No live battery queries in either input image." },
+]
 
 [[area]]
 id = "packaging"
 status = "device-verified"
 components = []
-paths = ["scripts/package.sh", "tools/pack-ipados27-bootimg.sh", ".github/workflows/macos-build.yml", "board.toml", "patches/**"]
+paths = ["scripts/package.sh", "scripts/fileset-opd2515-24A446-symbols.json", "tools/pack-ipados27-bootimg.sh", ".github/workflows/macos-build.yml", "board.toml", "patches/**"]
 inputs = [
   "UniXNU upstream repository, UniXNU-sm8845-common (1e153f4), iPadOS 27.0.1 (24A446) IPSW, v2 trust cache bundle (88,308 B), and local UNIXNU_UNIQUE_CHIP_ID.",
 ]
@@ -390,7 +442,15 @@ procedure = [
   "Run macos-build.yml on GitHub Actions, download kernel.macho to out/kernel.macho, run tools/pack-ipados27-bootimg.sh in WSL2 with local UNIXNU_UNIQUE_CHIP_ID, and boot memory-only with `fastboot boot out/boot-ipados27.img` in fresh BDS Fastboot.",
 ]
 findings = [
+  "opd2515-darwin26-spawnattr.patch adapts the two posix_spawn hunks of UniXNU-sheng 57c1065. The Goodix image retains the same input arguments and Data seed for comparison.",
+  "opd2515-staged-apps.patch adapts the read-only view and bindfs vget from UniXNU-sheng 57c1065. Optional opd-ls-container selects only the verified 24A446 LaunchServices cache for a non-overwriting rename after stage 5.",
+  "The staged-apps image booted through GBL and reached the desktop with stage 5 status 0, generation-1 Data at xid 2745, 997 retired swaps and zero retained workloop violations. The first Preferences scene was PID 382. It became foreground and visible at 309.612 s. At 315.865 s SpringBoard entered a `double-click interval` and `backlight-off` state with `changeSource: LockButton`, `digitizerEnabled: NO` and `displayState: off`. The matching `BLSBacklight ... transitionReason.lockButton` layout transition was at 316.153 s, followed by the reverse transition at 317.556 s. Preferences was temporarily reported invisible at 316.431 s and visible again at 318.283 s, tracking the backlight transition. Independently, `FBSceneSnapshotAction` began at 316.326 s and retried at 321.325 s and 325.416 s. Preferences became invisible again at 325.505 s and the original PID 382 returned to foreground and visible at 339.698 s. The trace therefore attributes the black interval to the lock-button/backlight path and the later Settings stall to scene snapshot latency. It does not prove an idle timer misfire, and `sleep-disabled=1` does not suppress the user-space SpringBoard idle descriptors. The evidence favors two overlapping user-space state transitions and does not support attributing both symptoms to LaunchServices registration alone.",
+  "The `goodix-apps-refresh` image booted through GBL with the verified LaunchServices UUID. Read-only Data extraction at xid 3170 shows the cache grew to 11,239,424 B with Preferences, Safari, Weather, Notes, Photos and App Store records. `IconState.plist` now has pages [12, 22, 1] and an 8-item dock, while `DesiredIconState.plist` has pages [17, 22] and an 8-item dock. The refresh fixed the incomplete initial icon state. The same run recorded two current backboardd `SIGABRT` exits during screen transitions at 361.270 s and 532.266 s, followed by BackBoard and SpringBoard restarts. This explains the observed failure to exit applications and the delayed lock-screen transition. Touch transport had zero read errors and the display ring had 1,192 completed swaps with zero fence waits and zero scanout waits. The old December 21 `.ips` files are kept separate and are not treated as direct crash reports for xid 3170.",
+  "The `goodix-apps-refresh-vsync-fixed` run reached xid 3400 with 898 completed swaps, zero fence waits, zero scanout waits, zero retained workloop violations and zero Goodix read errors. After startup stabilization, BackBoard PID 65 and SpringBoard PID 30 remained present through the retained samples. The current LaunchServices refresh returned `ls-store=-17` because the fixed `.opd-pre-apps-*` backup already existed. `DesiredIconState.plist` retained pages [17, 22] and an eight-item dock, while `IconState.plist` remained pages [2] with an empty dock. The result may indicate improved presentation stability, but it does not isolate `vsync-fixed=1` from the one-shot refresh guard and does not restore Home Gesture. The retained SHLOG reports `touch edge installed=0 contacts=0 from_edge=0`, so the current OPD2515 HID path still has no verified system-gesture edge marking. Preferences touch scrolling remains functional.",
+  "The staged-app refresh gate now accepts optional `opd-ls-refresh=1`. It keeps the original fixed backup behavior when that argument is absent. In refresh mode it tries `.opd-pre-apps-33554481-v2.csstore-1` through `-32` with `RENAME_EXCL | RENAME_NOFOLLOW_ANY`, preserving every previous cache and allowing a later controlled cache regeneration without deleting Data or overwriting an earlier backup.",
+  "The embedded QcomGeniSpi object is linked in the board archive, with no added firmware payload or Data change.",
   "GitHub Actions run 49742207542 completed green in 22m37s, producing kernel.macho (95,764,480 B, sha256=4a7cc00c...) and populating the CI build cache.",
+  "Build 51302145162 retains both reviewed thread imports, the AMFI stack-shift site and 213 OPD2515 adapter targets. The seven files in the locally packaged FAT payload matched their inputs.",
   "Ubuntu clang 18 emits 0xa37 B for xnu-panic-screen.c (7 B past PANIC_CAVE_END); passing CCC_OVERRIDE_OPTIONS=\"# +-fomit-frame-pointer +-fno-unwind-tables +-fno-asynchronous-unwind-tables\" shrinks it to 0xa27 B with zero upstream script edits.",
   "seal-source-crypto-kernel.py must run after patch-xnu-entry-probe.py with UNIXNU_XNU_ARCH=arm64e UNIXNU_IOS_VERSION=27.0 so source corecrypto POST passes on the patched __text.",
 ]

@@ -1,0 +1,24 @@
+{
+  "inputs": {
+    "kernelcache_sha256": "38e6d9fa5f789b8228f4617ef4c6d2a3fd8ab564abdc9b62920f1db53fc1780a",
+    "entry": "com.apple.kernel"
+  },
+  "functions": [
+    {
+      "original": "0xfffffe000ad94128",
+      "original_size": 16,
+      "original_sha256": "486f0d0485670e933a6986389c215972ab15ae46a265bfa627f24f6f43ee3ab1",
+      "native_symbol": "_thread_tid",
+      "evidence": "Sandbox calls current_thread at 0xfffffe000aa6ca8c and passes the result to the helper at 0xfffffe000aa7bd44. The helper calls this import and formats the returned ID with snprintf(%0llx) in 17 bytes. APFS imports it between thread_terminate and throttle_info_reset_window. Matches osfmk/kern/thread.c thread_tid (NULL yields zero, otherwise a 64-bit thread_id), adjacent to the thread tag accessors. Field offsets differ between builds."
+    },
+    {
+      "original": "0xfffffe000ad94e9c",
+      "original_size": 84,
+      "original_sha256": "15e9c81465efac6623f23e50ec9ccfe028aa75f4b8d009b2ad9962c2639727a8",
+      "native_symbol": "_thread_set_allocation_name",
+      "evidence": "IOGPUFamily import between thread_call_free and thread_set_thread_name. Both builds get current_thread (TPIDR_EL1 or current_thread()), authenticate the kernel state at +336 with discriminator 27970, return the old pointer at +192 and store only when the old or new name is NULL. Matches osfmk/kern/thread.c thread_set_allocation_name."
+    }
+  ],
+  "data": [],
+  "sites": []
+}
