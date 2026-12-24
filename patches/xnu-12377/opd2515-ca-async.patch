@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Keep Core Animation's CPU renderer out of the asynchronous-node path that
+// aborts backboardd during scene changes on OPD2515. The bootarg is explicit
+// so this remains disabled for other boards and for comparison boots.
+
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -6869,6 +6869,38 @@
+ 	imgp->ip_endargv = imgp->ip_strendp;
+ 	imgp->ip_envc = 0;
+ 
++	/*
++	 * CPU framebuffer rendering can hit a timing-sensitive Core Animation
++	 * asynchronous-node assertion while backboardd changes scenes. The
++	 * workaround is opt-in and scoped to that daemon so ordinary execs keep
++	 * their caller-supplied environment.
++	 */
++	unsigned opd_disable_ca_async = 0;
++	if (PE_parse_boot_argn("opd-disable-ca-async", &opd_disable_ca_async,
++	    sizeof(opd_disable_ca_async)) && opd_disable_ca_async != 0) {
++		const char *path = imgp->ip_strings + strlen(EXECUTABLE_KEY);
++		const char *base = path;
++		for (const char *at = path; *at != '\0'; ++at) {
++			if (*at == '/') {
++				base = at + 1;
++			}
++		}
++		if (!strcmp(base, "backboardd")) {
++			static const char ca_disable_async[] = "CA_DISABLE_ASYNCHRONOUS=1";
++			error = exec_add_user_string(imgp, CAST_USER_ADDR_T(ca_disable_async),
++			    UIO_SYSSPACE, TRUE);
++			if (error) {
++				goto bad;
++			}
++			if (imgp->ip_argspace < new_ptr_size) {
++				error = E2BIG;
++				goto bad;
++			}
++			imgp->ip_argspace -= new_ptr_size;
++			imgp->ip_envc++;
++		}
++	}
++
+ 	/* Now, get the environment */
+ 	while (envv != 0LL) {
+ 		user_addr_t     env;
