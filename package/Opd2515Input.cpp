@@ -4,12 +4,20 @@
 #include <IOKit/hid/IOHIDDevice.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IORegistryEntry.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/IOLib.h>
 #include <libkern/c++/OSKext.h>
+#include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSData.h>
+#include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
+#include <kern/thread.h>
 #include <mach/kmod.h>
+#include <string.h>
 #include <pexpert/pexpert.h>
 #include "Opd2515Buttons.h"
 #include "Opd2515Goodix.h"
@@ -41,6 +49,98 @@ static uint32_t read32(uintptr_t address) {
     uint32_t value;
     __asm__ volatile("ldr %w0, [%1]\n\tdsb ld" : "=r"(value) : "r"(address) : "memory");
     return value;
+}
+
+static char gOpdDisplayUuid[37] = {};
+
+static void computeDisplayUuid() {
+    uint64_t seed = 0;
+    if (IORegistryEntry *chosen = IORegistryEntry::fromPath("/chosen", gIODTPlane)) {
+        OSData *id = OSDynamicCast(OSData, chosen->getProperty("unique-chip-id"));
+        if (id && id->getLength() >= sizeof(seed)) memcpy(&seed, id->getBytesNoCopy(), sizeof(seed));
+        chosen->release();
+    }
+    static const char label[] = "builtin-display-container";
+    uint64_t h = 0xcbf29ce484222325ULL;
+    uint8_t uuid[16] = {};
+    for (unsigned i = 0; i < 8; ++i) h = (h ^ ((seed >> (8 * i)) & 0xffu)) * 0x100000001b3ULL;
+    for (unsigned half = 0; half < 2; ++half) {
+        for (const char *c = label; *c; ++c) h = (h ^ static_cast<uint8_t>(*c)) * 0x100000001b3ULL;
+        h = (h ^ half) * 0x100000001b3ULL;
+        for (unsigned i = 0; i < 8; ++i) uuid[half * 8 + i] = static_cast<uint8_t>(h >> (8 * i));
+    }
+    uuid[6] = static_cast<uint8_t>((uuid[6] & 0x0f) | 0x50);
+    uuid[8] = static_cast<uint8_t>((uuid[8] & 0x3f) | 0x80);
+    snprintf(gOpdDisplayUuid, sizeof(gOpdDisplayUuid),
+             "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+             uuid[0], uuid[1], uuid[2], uuid[3], uuid[4], uuid[5], uuid[6], uuid[7],
+             uuid[8], uuid[9], uuid[10], uuid[11], uuid[12], uuid[13], uuid[14], uuid[15]);
+}
+
+static IORegistryEntry *findTouchEventDriver(IORegistryEntry *parent, unsigned depth) {
+    if (!parent || !depth) return nullptr;
+    OSIterator *it = parent->getChildIterator(gIOServicePlane);
+    if (!it) return nullptr;
+    IORegistryEntry *found = nullptr;
+    while (OSObject *child = it->getNextObject()) {
+        IORegistryEntry *entry = OSDynamicCast(IORegistryEntry, child);
+        if (!entry) continue;
+        if (entry->metaCast("IOHIDEventDriver") || entry->metaCast("IOHIDEventService")) {
+            found = entry;
+            break;
+        }
+        if ((found = findTouchEventDriver(entry, depth - 1))) break;
+    }
+    it->release();
+    return found;
+}
+
+static bool touchIdentityMatches(IORegistryEntry *entry) {
+    OSObject *pageObj = entry->copyProperty("PrimaryUsagePage");
+    OSObject *usageObj = entry->copyProperty("PrimaryUsage");
+    OSObject *uuidObj = entry->copyProperty("displayUUID");
+    OSNumber *page = OSDynamicCast(OSNumber, pageObj);
+    OSNumber *usage = OSDynamicCast(OSNumber, usageObj);
+    OSString *uuid = OSDynamicCast(OSString, uuidObj);
+    const bool match = page && usage && uuid && page->unsigned32BitValue() == 0x0d &&
+                       usage->unsigned32BitValue() == 4 &&
+                       strcmp(uuid->getCStringNoCopy(), gOpdDisplayUuid) == 0;
+    OSSafeReleaseNULL(uuidObj);
+    OSSafeReleaseNULL(usageObj);
+    OSSafeReleaseNULL(pageObj);
+    return match;
+}
+
+static void publishTouchIdentity(IORegistryEntry *entry) {
+    if (!entry) return;
+    entry->setProperty("Built-In", true);
+    entry->setProperty("DisplayIntegrated", true);
+    entry->setProperty("displayUUID", gOpdDisplayUuid);
+    entry->setProperty("PrimaryUsagePage", static_cast<unsigned long long>(0x0d), 32);
+    entry->setProperty("PrimaryUsage", static_cast<unsigned long long>(4), 32);
+    if (IORegistryEntry *parent = entry->getParentEntry(gIOServicePlane)) {
+        parent->setProperty("Built-In", true);
+        parent->setProperty("DisplayIntegrated", true);
+        parent->setProperty("displayUUID", gOpdDisplayUuid);
+        parent->setProperty("PrimaryUsagePage", static_cast<unsigned long long>(0x0d), 32);
+        parent->setProperty("PrimaryUsage", static_cast<unsigned long long>(4), 32);
+    }
+}
+
+static void touchIdentityGuard(void *context, wait_result_t) {
+    auto *device = static_cast<IORegistryEntry *>(context);
+    if (!device) return;
+    for (unsigned ms = 0; ms < 120000; ms += 100) {
+        if (IORegistryEntry *driver = findTouchEventDriver(device, 4)) {
+            if (!touchIdentityMatches(driver)) {
+                publishTouchIdentity(driver);
+                IOLog("opd-input: touch event driver identity synced displayUUID=%s\n", gOpdDisplayUuid);
+            }
+            IOService *service = OSDynamicCast(IOService, driver);
+            if (service && (service->getState() & kIOServiceRegisteredState) && ms >= 5000) return;
+        }
+        IOSleep(100);
+    }
 }
 
 static int findPon() {
@@ -155,8 +255,15 @@ public:
         loop = IOWorkLoop::workLoop();
         if (!loop || !setProperty("Built-In", true) || !setProperty("HIDDefaultBehavior", true)) return false;
         if (touch) {
-            if (!setProperty("DisplayIntegrated", true) || !setProperty("DigitizerCollectionDispatch", true)) return false;
-            return IOHIDDevice::start(provider);
+            computeDisplayUuid();
+            if (!setProperty("DisplayIntegrated", true) || !setProperty("DigitizerCollectionDispatch", true) ||
+                !setProperty("displayUUID", gOpdDisplayUuid) ||
+                !setProperty("PrimaryUsagePage", static_cast<unsigned long long>(0x0d), 32) ||
+                !setProperty("PrimaryUsage", static_cast<unsigned long long>(4), 32)) return false;
+            if (!IOHIDDevice::start(provider)) return false;
+            thread_t guard = nullptr;
+            if (kernel_thread_start(touchIdentityGuard, this, &guard) == KERN_SUCCESS) thread_deallocate(guard);
+            return true;
         }
         const int apid = findPon();
         opd_input_stats[1] = apid;
