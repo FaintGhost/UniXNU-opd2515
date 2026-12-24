@@ -11,16 +11,21 @@
 #include <IOKit/IOLib.h>
 #include <libkern/c++/OSKext.h>
 #include <libkern/c++/OSIterator.h>
+#include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
 #include <kern/thread.h>
 #include <mach/kmod.h>
+#if __has_feature(ptrauth_calls)
+#include <ptrauth.h>
+#endif
 #include <string.h>
 #include <pexpert/pexpert.h>
 #include "Opd2515Buttons.h"
 #include "Opd2515Goodix.h"
+#include "Opd2515TouchEdge.h"
 
 using TouchReport = opd2515::Digitizer::Report;
 extern void opd_start_goodix(void *, bool (*)(void *, const TouchReport &));
@@ -130,9 +135,13 @@ static void publishTouchIdentity(IORegistryEntry *entry) {
 static void touchIdentityGuard(void *context, wait_result_t) {
     auto *device = static_cast<IORegistryEntry *>(context);
     if (!device) return;
+    unsigned identity = 0, pacEdge = 0;
+    PE_parse_boot_argn("opd-touch-identity", &identity, sizeof(identity));
+    PE_parse_boot_argn("opd-edge-pac", &pacEdge, sizeof(pacEdge));
     for (unsigned ms = 0; ms < 120000; ms += 100) {
         if (IORegistryEntry *driver = findTouchEventDriver(device, 4)) {
-            if (!touchIdentityMatches(driver)) {
+            if (pacEdge == 1) edge::install(driver);
+            if (identity == 1 && !touchIdentityMatches(driver)) {
                 publishTouchIdentity(driver);
                 IOLog("opd-input: touch event driver identity synced displayUUID=%s\n", gOpdDisplayUuid);
             }
@@ -254,15 +263,20 @@ public:
     bool start(IOService *provider) override {
         loop = IOWorkLoop::workLoop();
         if (!loop || !setProperty("Built-In", true) || !setProperty("HIDDefaultBehavior", true)) return false;
-        if (touch) {
+        unsigned identity = 0, pacEdge = 0;
+        PE_parse_boot_argn("opd-touch-identity", &identity, sizeof(identity));
+        PE_parse_boot_argn("opd-edge-pac", &pacEdge, sizeof(pacEdge));
+        if (touch && identity == 1) {
             computeDisplayUuid();
             if (!setProperty("DisplayIntegrated", true) || !setProperty("DigitizerCollectionDispatch", true) ||
                 !setProperty("displayUUID", gOpdDisplayUuid) ||
                 !setProperty("PrimaryUsagePage", static_cast<unsigned long long>(0x0d), 32) ||
                 !setProperty("PrimaryUsage", static_cast<unsigned long long>(4), 32)) return false;
+        }
+        if (touch) {
             if (!IOHIDDevice::start(provider)) return false;
             thread_t guard = nullptr;
-            if (kernel_thread_start(touchIdentityGuard, this, &guard) == KERN_SUCCESS) thread_deallocate(guard);
+            if ((identity == 1 || pacEdge == 1) && kernel_thread_start(touchIdentityGuard, this, &guard) == KERN_SUCCESS) thread_deallocate(guard);
             return true;
         }
         const int apid = findPon();
