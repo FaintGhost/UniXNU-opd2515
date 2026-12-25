@@ -496,7 +496,7 @@ if GPU_LINK:
     accel_source = KITS / 'Opd2515AgxAccelerator.cpp'
     compile_cpp(accel_source, OUT / 'Opd2515AgxAccelerator.o',
                 ['-I', str(KITS), '-Wno-unused-const-variable', '-Wno-unused-function', '-Wno-unused-variable',
-                 '-Wno-deprecated-declarations', '-Wno-sign-conversion', '-Wno-shorten-64-to-32'])
+                 '-Wno-deprecated-declarations', '-Wno-deprecated-anon-enum-enum-conversion', '-Wno-sign-conversion', '-Wno-shorten-64-to-32'])
     accel_late = OUT / 'Opd2515AgxAccelerator.late.o'
     run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
          '--globalize-symbol=__GLOBAL__sub_I_Opd2515AgxAccelerator.cpp',

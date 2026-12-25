@@ -4814,7 +4814,7 @@ void
 agx_accelerator_withdraw(const char * why)
 {
 	IOLock * lock = agx_lock_get();
-	NativeAdrenoGpuPublished * nub;
+	IOService * nub;
 
 	if (lock == NULL) {
 		return;
