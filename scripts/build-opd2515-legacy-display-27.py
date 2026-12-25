@@ -358,6 +358,7 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 late = OUT / 'NativeLegacyDisplay.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
 
+source = KITS / 'LegacyDisplayProbe.cpp'
 source_extra = ['-DOPD2515_LINK_DPU=1'] if DPU_LINK else []
 compile_cpp(source, OUT / 'LegacyDisplayProbe.o', source_extra)
 
