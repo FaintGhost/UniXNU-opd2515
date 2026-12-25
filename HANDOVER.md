@@ -60,6 +60,8 @@
 - PAC edge wrapper 已实机成功：`installed=1`、`install=3/220/256`、约 55–56 次 contacts、`from_edge=16`，从应用和 Settings 返回桌面均成功。
 - PAC 运行期间 BackBoard PID 65、SpringBoard PID 30 稳定；display slow=0、fence/scanout wait=0、GPU hang/restart=0。
 - DPU 链接控制、只读 survey、120 Hz RAM boot 都能进入系统并完成 Home Gesture。
+- 新遥测 survey 实机确认 `[opd dpu] probe=107 hw=d0010000 mdp=d0010000 vig=fc800000:6720/fc800000:6720 intf1=179904 dsi=000001f5/00000005/14000000 smmu=4c017e80 pkt=0/0 err=0`。
+- 新遥测 120 Hz 实机确认 `fps=120/120/120 fr=24+3986 pkt=9/0 err=0`（24 帧/200 ms = 120 Hz），但解锁/Home 正常时壁纸与负一屏问题仍在。
 - 目前没有证据表明 DPU 链接或 120 Hz DSI 刷新是之前 `disk2s1 mounting` 停滞的原因；根因是 `Opd2515Input`/Goodix 对象被连带移除，已通过 `extern "C"` 修复。
 
 ## 当前主要问题
@@ -88,19 +90,17 @@
    - 现阶段不能把 Home Gesture 或过渡失败直接归因于它，但需要后续保留匹配 `.ips`。
 
 5. **DPU 验证**
-   - `opd-dpu=1` / `=2` 的旧镜像只确认“能启动并进入系统”，尚未取得实机寄存器输出和真实刷新率。
-   - `opd2515_dpu_telemetry[]` 和 `[opd dpu]` SHLOG 行已构建成功，等待用上面的新镜像实机验证。
+   - 只读 survey 与 120 Hz 切换均已实机验证，见上面 `[opd dpu]` 结果。
+   - 120 Hz 仅验证了测量窗口内的 INTF1 帧计数；长期稳定性、持续 120 Hz 与彩绘/合成性能仍需继续观察。
+   - 120 Hz 不解决壁纸和负一屏问题，当前问题归入显示内容/用户态合成路径。
    - 新增遥测包含：MDSS HW_REV、MDP_VER、INTF_SEL、CTL0 FLUSH、VIG0/1 地址与 stride、INTF1 frame count、DSI CTRL/STATUS/CMD_DMA、SMMU IDR0、requested/measured/current fps、frame delta、packets ok/failed、error stage。
    - `opd-dpu=2` 会在发完 9 包 DCS 后等待 30 ms + 200 ms 采样 INTF1 frame counter，用 `delta * 5` 估算 Hz。
 
 ## 下一步（按优先级）
 
-1. **实机验证 DPU 遥测镜像（已构建）**
-   - 先用 `out/boot-ipados27-dpu-telemetry-survey.img` 启动两次身份检查后 RAM boot。
-   - 再读 SHLOG 的 `[opd dpu]` 行，确认 `probe`、`hw`、`mdp`、`sel`、`ctl0`、`vig`、`intf1`、`dsi`、`smmu`。
-   - 用 `out/boot-ipados27-dpu-telemetry-120.img` 测试刷新切换，重点看 `fps=120/<measured>/<current>`、`fr=<delta>+<count>`、`pkt=<ok>/<failed>`、`err=<stage>`。
-   - 只有 `measured` 接近 120 且 `fr` 增量合理，才可宣称 120 Hz 生效。
-   - 不要在未验证前把这两个镜像替换稳定 no-DPU 基线。
+1. **DPU 结果已确认，转向显示内容诊断**
+   - survey 与 120 Hz 实测均已完成；保留 `boot-ipados27-nodpu-input-pacargs.img` 为稳定基线。
+   - 下一步对 `NativeLegacyDisplay.cpp` 正常复制路径增加轻量 surface 内容采样，区分“IOSurface 本身就是透明/全黑”和“GOP 复制/扫描出丢失”。
 
 2. **补齐显示内容诊断**
    - 在 `NativeLegacyDisplay.cpp` 的正常 CPU 复制路径增加轻量帧采样（或至少首 N 帧、锁屏/解锁时间窗口的 ring），记录 surface 尺寸、format、stride、采样颜色/Alpha、黑像素比例。
