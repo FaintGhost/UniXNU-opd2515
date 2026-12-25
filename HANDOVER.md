@@ -1,4 +1,4 @@
-# OPD2515 iPadOS 27 移植交接（2026-12-25）
+# OPD2515 iPadOS 27 移植交接（2026-12-26）
 
 ## 目标与约束
 
@@ -19,17 +19,18 @@
 
 - 设备仓库：`refs/UniXNU-opd2515`
 - 当前分支：`codex/opd2515-ls-refresh`
-- 当前 HEAD：`8105930 opd2515: track latest UniXNU core ref`
+- 当前 HEAD：`ddc47e8 opd2515: forward declare GPU telemetry setter`
 - Core 仓库：`refs/UniXNU`，最新上游 `ccd2dc1b4e25d518e007812f39ce375164c8cebe`；CI 通过 `core_ref` 使用上游提交。
 - 参考实现：`refs/OPPO-Pad-Mini-macOS-Release`
-- 最新上游构建：CI run `51799220061`（core `ccd2dc1`，成功），kernel SHA-256 `adb103580efba7f180fa31af9fd9ff629b3c8dfaf41e2b5b3e9fcc2c3fad6f2c`，详见 `docs/evidence/latest-upstream-20261225.md`。
+- 最新上游构建：CI run `51811804414`（core `ccd2dc1`，成功）；本机 Mac mini 构建 kernel SHA-256 `80e7bbdf2d599c7130ba79e1a2132e2da6d709f5b417d224756f428da08f049d`；详见 `docs/evidence/latest-upstream-20261225.md`、`docs/evidence/gpu-stage42-20261226.md`。
+- Mac mini 本地构建环境：`mac-mini`（Apple M4，macOS 27.3.1，Xcode 27.3），工作区 `~/unixnu`，脚本 `~/unixnu/build.sh`；已装 Homebrew `dtc llvm lld cmake ninja unifdef mtools ipsw python`。首次冷构建比 CI 慢（无缓存 + 完整 LTO），产物已通过 `check_kernel.py`。
 - 最新上游兼容修复：移除与上游 `arm64-aff2-mpidr-and-16cpus.patch` 冲突的 SoC MPIDR 补丁；新增 `opd2515-armcpu-idle-hooks.patch`；为最新 GopFramebuffer/ArmCpu 弱符号补齐安全默认值；补齐最新 AppleKeyStoreState 诊断钩子。
 - 显示内容采样器已编译进新内核：`opd-fb-content=1` 启用 64×64 稀疏采样与 `[fb content]` SHLOG 行，默认关闭。
 - 最新镜像：
   - `out/boot-ipados27-latest-control.img`，SHA-256 `c0b4669d42fb13440aa7ee7d409798dba664e8a152726be4a7339392ceb78afa`
   - `out/boot-ipados27-latest-fbcontent.img`，SHA-256 `6fecdd1798fff187184ea1783d75d7493c81b2b94f023e77721971aba97118cd`（`opd-fb-content=1`）
 - 新内核已确认包含 `_opd2515_dpu_probe_init`、`_native_legacy_content_observed`、`_opd_input_start`、`Opd2515Input`/Goodix、两个新 ArmCpu 空闲钩子和 `_native_aks_call_detail`；`.tools/desktop/check_kernel.py` 通过。
-- 本轮最新镜像尚未实机测试；原稳定基线镜像和 `out/kernel.macho` 保持不变。
+- GPU 测试镜像：`out/boot-ipados27-latest-gpubringup2.img` SHA-256 `6d73745407ef75be3cdd2a0249608e9a1935d4557416d91c61e9d9f63b624941`（Mac mini 内核、本地注入固件、`opd-gpu=2`）；原稳定基线镜像和 `out/kernel.macho` 保持不变。
 
 ## 已验证基线镜像
 
@@ -71,10 +72,10 @@
    - 现有计数器只给出 `copy` 与 `blank` 数量。多次运行出现 `blank` 累计 4/8/10 次，且通常成对出现。
 
 2. **GPU 加速**
-   - 需要 SM8845 Adreno 829 Gen8（`qcom,adreno-gpu-gen8-9-0` @ `0x3d00000`、GMU `0x3d37000`、GPU SMMU `0x3da0000`）。
-   - 缺 `gen80900_gmu.bin`、`gen80900_sqe.fw`、`gen80900_zap.mbn`；本地 Android 备份只有 `vendor/gpu/kbc/*`，没有这三份固件。
-   - 参考仓库有完整 `Opd2515DpuProbe.cpp`、`Opd2515GpuProbe.cpp`、`Gen8Regs.h`、`PowerProto.h`、`Opd2515AgxAccelerator.cpp`。
-   - 参考固件钉值：`gen80900_gmu.bin` 111686 B / `13c46730...`，`gen80900_sqe.fw` 122452 B / `c5d6aa50...`，`gen80900_zap.mbn` 12088 B / `2d221950...`（备用 `faf5692a...`）。
+   - SM8845 Adreno 829 Gen8（`qcom,adreno-gpu-gen8-9-0` @ `0x3d00000`、GMU `0x3d37000`、GPU SMMU `0x3da0000`）。
+   - 固件已从设备 `/vendor/firmware/` 提取到本地 `inputs/gpu-firmware/`（gmu `13c46730...`、sqe `c5d6aa50...`、zap `faf5692a...`），不进入 Git/CI。
+   - Stage 4.1 只读 survey 已实机验证；Stage 4.2 已通过 Mac mini 内核 + 本地固件注入实机验证：`stage=3 writes=271 chip=44030a20 fw=50030019 diffs=0 slices=3 gx=f8223800`，详见 `docs/evidence/gpu-stage42-20261226.md`。
+   - 下一步：移植并验证 Stage 4.3（3D Core / SQE+ZAP / CP Protect / HWCG / SPI / fence / per-process SMMU），再评估 Stage 4.4 persistent service 与 iPadOS Metal/AGX 接入。
 
 3. **后台负载**
    - PAC 运行中 `locationd[360]` 180 秒消耗 `90.036 s` CPU，在 `274.535964 s` 触发 `burning CPU`。
@@ -132,7 +133,7 @@
 
 ## 已知限制
 
-- 目前未在 Windows 直接运行 macOS 内核构建；需要 GitHub Actions `macos-26` 或 WSL/macOS 环境。
+- 目前未在 Windows 直接运行 macOS 内核构建；可用 Mac mini `~/unixnu/build.sh`（首次冷构建慢，后续增量）或 GitHub Actions。
 - 未在 Windows 运行 `usb_console.py`（缺 `termios`）。
-- 未验证 120 Hz 长稳、实际刷新率、GPU 提交、Metal、AGX 或 GPU-backed composition。
+- 未验证 120 Hz 长稳；GPU 仅验证到 Stage 4.2（GMU/SMMU/固件/HFI/GX 上电与恢复），未验证 Stage 4.3/4.4 提交、Metal、AGX 或 GPU-backed composition。
 - 本地 Android 备份不含 Adreno Gen8 三份固件；在拿到并校验固件前不能宣称 GPU bring-up 完成。
