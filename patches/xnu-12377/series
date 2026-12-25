@@ -4,6 +4,8 @@
 arch:../../../patches/xnu-12377/darwin26-syscalls.patch
 arch:../../../patches/xnu-12377/darwin26-kpi.patch
 arch:../../../patches/xnu-12377/darwin26-shared-region.patch
+soc:patches/xnu-12377/sm8845-platform-sleep-hook.patch
+soc:patches/xnu-12377/sm8845-kernel-stack-shift.patch
 opd2515-gop-wcomb.patch
 opd2515-ramoops-console.patch
 opd2515-smp-report.patch
