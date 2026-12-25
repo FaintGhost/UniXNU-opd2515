@@ -1,0 +1,11 @@
+--- a/osfmk/arm64/cpu.c
++++ b/osfmk/arm64/cpu.c
+@@ -104,6 +104,8 @@
+  * Platform sleep hook referenced by ArmCpu (weak_import fails static arm64e link if undefined).
+  */
+ void (*arm64_platform_sleep_hook)(boolean_t boot_cpu) = NULL;
++boolean_t (*arm64_platform_idle_enter_hook)(cpu_id_t cpu, boolean_t no_local_timer, boolean_t (*migrate_local_timers)(void)) = NULL;
++void (*arm64_platform_idle_resume_hook)(cpu_id_t cpu) = NULL;
+ extern void arm64_force_wfi_clock_gate(void);
+ #if defined(APPLETYPHOON)
+ // <rdar://problem/15827409>
