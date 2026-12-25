@@ -19,19 +19,17 @@
 
 - 设备仓库：`refs/UniXNU-opd2515`
 - 当前分支：`codex/opd2515-ls-refresh`
-- 当前 HEAD：`020fa64 opd2515: add DPU telemetry and refresh measurement`
-- Core 仓库：`refs/UniXNU`，工作树有本地未提交调试修改；CI 通过 `core_ref` 使用上游提交。
+- 当前 HEAD：`8105930 opd2515: track latest UniXNU core ref`
+- Core 仓库：`refs/UniXNU`，最新上游 `ccd2dc1b4e25d518e007812f39ce375164c8cebe`；CI 通过 `core_ref` 使用上游提交。
 - 参考实现：`refs/OPPO-Pad-Mini-macOS-Release`
-- 最新 DPU 遥测构建：CI run `51747713342`（`macos-26`，8m23s，成功），kernel SHA-256 `86946fe4bb590e9e7472dc88bca1b816aab6ccabe76c7260e418204ff8757674`。
-- 最新 DPU 遥测改动包括：
-  - `package/Opd2515DpuTelemetry.h`
-  - `package/Opd2515DpuProbe.cpp`（寄存器遥测、packet 计数、INTF1 帧计数测量）
-  - `package/BootLog.c`（SHLOG `[opd dpu]` 行）
-  - `scripts/build-opd2515-legacy-display-27.py`（把遥测头加入构建哈希）
+- 最新上游构建：CI run `51799220061`（core `ccd2dc1`，成功），kernel SHA-256 `adb103580efba7f180fa31af9fd9ff629b3c8dfaf41e2b5b3e9fcc2c3fad6f2c`，详见 `docs/evidence/latest-upstream-20261225.md`。
+- 最新上游兼容修复：移除与上游 `arm64-aff2-mpidr-and-16cpus.patch` 冲突的 SoC MPIDR 补丁；新增 `opd2515-armcpu-idle-hooks.patch`；为最新 GopFramebuffer/ArmCpu 弱符号补齐安全默认值；补齐最新 AppleKeyStoreState 诊断钩子。
+- 显示内容采样器已编译进新内核：`opd-fb-content=1` 启用 64×64 稀疏采样与 `[fb content]` SHLOG 行，默认关闭。
 - 最新镜像：
-  - `out/boot-ipados27-dpu-telemetry-survey.img`，SHA-256 `39e2c1a9eb42c1f942942878a889a8ba0f28a40220fbbc2adb0e078ed18cb396`（`opd-dpu=1`）
-  - `out/boot-ipados27-dpu-telemetry-120.img`，SHA-256 `e6dea0fe59851d74582524b2dc212724bce5496023a68d1d518f87e257eae1bc`（`opd-dpu=2 opd-dpu-fps=120`）
-- 新 kernel 已确认包含 `_opd2515_dpu_telemetry`、`_opd2515_dpu_probe_init`、`_opd2515_dpu_set_fps` 及 `Opd2515Input`/Goodix 符号；`.tools/desktop/check_kernel.py` 通过。
+  - `out/boot-ipados27-latest-control.img`，SHA-256 `c0b4669d42fb13440aa7ee7d409798dba664e8a152726be4a7339392ceb78afa`
+  - `out/boot-ipados27-latest-fbcontent.img`，SHA-256 `6fecdd1798fff187184ea1783d75d7493c81b2b94f023e77721971aba97118cd`（`opd-fb-content=1`）
+- 新内核已确认包含 `_opd2515_dpu_probe_init`、`_native_legacy_content_observed`、`_opd_input_start`、`Opd2515Input`/Goodix、两个新 ArmCpu 空闲钩子和 `_native_aks_call_detail`；`.tools/desktop/check_kernel.py` 通过。
+- 本轮最新镜像尚未实机测试；原稳定基线镜像和 `out/kernel.macho` 保持不变。
 
 ## 已验证基线镜像
 
