@@ -434,6 +434,35 @@ extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_regist
 extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_arm_display_watch(uint32_t, uint32_t, uint32_t, bool) {}
 extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_disarm_display_watch(void) {}
 extern "C" __attribute__((weak, visibility("hidden"))) void sheng_backlight_display(bool) {}
+// Optional newer GopFramebuffer/ArmCpu backend hooks; safe defaults keep GOP fallback.
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_gpu_note_display_wait(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) int sheng_dpu_vblank_register(void (*)(void *), void *) { return -1; }
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_dpu_vblank_arm(bool) {}
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t sheng_dpu_vblank_last_abs(void) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_ready(void) { return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) void native_dpu_set_scanout_slot(unsigned, uint64_t) {}
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_retain_ubwc_companion(uint64_t, IOMemoryDescriptor **out_comp, uint32_t *, uint32_t *, uint32_t *, uint32_t *) { if (out_comp) *out_comp = nullptr; return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_query_ubwc_surface(uint64_t, uint32_t *, uint32_t *, uint32_t *, uint32_t *) { return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_dpu_ubwc_companion_matches(uint64_t, const IOMemoryDescriptor *, bool) { return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_offset(OSObject *, uint32_t) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_stride(OSObject *, uint32_t) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_width(OSObject *, uint32_t) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_height(OSObject *, uint32_t) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_element(OSObject *, uint32_t) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) uint64_t native_legacy_surface_plane_size(OSObject *, uint32_t) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) OSObject *native_legacy_surface_copy_value(OSObject *, const char *, uint32_t *) { return nullptr; }
+extern "C" __attribute__((weak, visibility("hidden"))) IOReturn qcom_dsi_backlight_set_level(int32_t) { return kIOReturnUnsupported; }
+extern "C" __attribute__((weak, visibility("hidden"))) IOReturn sheng_backlight_set_level(int32_t) { return kIOReturnUnsupported; }
+extern "C" __attribute__((weak, visibility("hidden"))) IOReturn qcom_dsi_backlight_set_nits(int32_t) { return kIOReturnUnsupported; }
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_display_standby_notify(bool) {}
+extern "C" __attribute__((weak, visibility("hidden"))) void sheng_display_standby_wait_awake(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_external_display_active = 0u;
+extern "C" __attribute__((weak, visibility("hidden"))) bool sheng_sched_has_active_gpu_render(void) { return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_adreno_both_rings_fences(uint32_t *, uint32_t *, uint32_t *, uint32_t *) { return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) bool native_adreno_ring_done_lockfree(uint32_t [2], uint32_t *) { return false; }
+extern "C" __attribute__((weak, visibility("hidden"))) void native_adreno_scanout_released(void) {}
+extern "C" __attribute__((weak, visibility("hidden"))) uint32_t native_ufs_dpu_map(unsigned, const uint64_t *, unsigned) { return 0; }
+extern "C" __attribute__((weak, visibility("hidden"))) volatile uint32_t native_ufs_dpu_state = 0u;
 ''' + f'''extern "C" __attribute__((weak, visibility("hidden"))) const unsigned native_legacy_request_layout[6] = {{
     {R['rect0']}, {R['rect1']}, {R['masks']}, {R['options']}, {R['dims']}, {R['surfaces']}
 }};
