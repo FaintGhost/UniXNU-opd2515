@@ -5008,6 +5008,7 @@ void opd2515_gpu_get_telemetry(Opd2515GpuTelemetry *out) {
 
 __attribute__((weak, visibility("hidden"))) bool opd2515_agx_publish(const char *why) { (void)why; IOLog("OPD2515-GPU: accelerator not linked (publish skipped)\n"); return false; }
 __attribute__((weak, visibility("hidden"))) void opd2515_agx_withdraw(const char *why) { (void)why; }
+__attribute__((weak, visibility("hidden"))) int opd2515_dump_ws_crash(int force) { (void)force; return 0; }
 __attribute__((weak, visibility("hidden"))) void sm8845_usbcon_printf(const char *, ...) {}
 __attribute__((weak, visibility("hidden"))) void sm8845_usbcon_register_cmd(int (*)(const char *)) {}
 __attribute__((weak, visibility("hidden"))) int opd2515_qmp_send(const char *) { return -1; }
