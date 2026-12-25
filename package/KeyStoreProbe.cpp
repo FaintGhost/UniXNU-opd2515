@@ -158,4 +158,26 @@ void native_keystore_probe(void) {
     native_keystore_stage = 3;
     native_keystore_checkpoint();
 }
+int native_aks_per_user_not_found(void) {
+    static int cached = -2;
+    if (cached == -2) {
+        unsigned value = 0;
+        cached = (PE_parse_boot_argn("aks-user-notfound", &value, sizeof(value)) && value != 0) ? 1 : 0;
+    }
+    return cached;
+}
+int native_aks_soft_screen_lock(void) {
+    static int cached = -2;
+    if (cached == -2) {
+        unsigned value = 0;
+        cached = (PE_parse_boot_argn("aks-screen-lock", &value, sizeof(value)) && value != 0) ? 1 : 0;
+    }
+    return cached;
+}
+void native_aks_call_detail(uint32_t selector, uint32_t scalar_in_count, uint64_t scalar_in0, int32_t result) {
+    (void)selector;
+    (void)scalar_in_count;
+    (void)scalar_in0;
+    (void)result;
+}
 }
