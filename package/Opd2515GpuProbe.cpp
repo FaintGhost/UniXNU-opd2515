@@ -89,8 +89,8 @@ static constexpr uint64_t kZapFwSize = 12088;
 
 extern "C" {
 volatile uint32_t opd2515_gpu_telemetry[kOpdGpuTelemetryCount];
-volatile uint32_t opd2515_agx_status_word;
-volatile uint32_t opd2515_agx_open_count;
+extern volatile uint32_t opd2515_agx_status_word;
+extern volatile uint32_t opd2515_agx_open_count;
 }
 static_assert(kOpdGpuTelemetryCount == 84, "opd2515 GPU telemetry layout");
 
