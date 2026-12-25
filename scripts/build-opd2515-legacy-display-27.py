@@ -211,7 +211,7 @@ content_decl = content_decl_anchor + '\nextern "C" void native_legacy_content_ob
 require(patched.count(content_decl_anchor) == 1, 'Expected one content telemetry declaration anchor')
 patched = patched.replace(content_decl_anchor, content_decl)
 content_call_anchor = '        if(!native_legacy_copy_layout(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),'
-content_call = '        native_legacy_content_observed(source->getVirtualAddress(),source->getLength(),sourceStride,width,height,format,0);\n' + content_call_anchor
+content_call = '        native_legacy_content_observed(reinterpret_cast<const void *>(source->getVirtualAddress()),source->getLength(),sourceStride,width,height,format,0);\n' + content_call_anchor
 require(patched.count(content_call_anchor) == 1, 'Expected one 8-bit content telemetry call anchor')
 patched = patched.replace(content_call_anchor, content_call)
 blank_anchor = '            native_legacy_frame_observed(1,0,0,0,0,0);'
