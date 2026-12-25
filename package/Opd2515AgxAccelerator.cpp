@@ -88,7 +88,12 @@ static uint32_t hakios_icequiet(uint32_t family) { (void)family; return 0; }
 extern "C" void opd2515_agx_static_init(void) __asm__("__GLOBAL__sub_I_Opd2515AgxAccelerator.cpp");
 extern "C" unsigned int pmap_cache_attributes(ppnum_t pn);
 extern "C" void pmap_set_cache_attributes(ppnum_t pn, unsigned int cacheattr);
-extern "C" kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor * md, void (*handler)(void *), void * context) __attribute__((weak_import));
+#ifndef OPD2515_HAVE_PGPU_CLOSE_HOOK
+#define OPD2515_HAVE_PGPU_CLOSE_HOOK 0
+#endif
+#if OPD2515_HAVE_PGPU_CLOSE_HOOK
+extern "C" kern_return_t iokit_physical_descriptor_close_notify(IOMemoryDescriptor * md, void (*handler)(void *), void * context);
+#endif
 
 /* the contract's names (piano 613a209 docs/drivers/gpu-userspace.md:158-165, gpu.md:43-45) */
 static const char kAGXClassName[] = "AGXAccelerator";
@@ -1180,16 +1185,16 @@ AGXBoView::make(IOMemoryDescriptor * backing, uint64_t bytes, bool cached, bool 
 	if (view != NULL) {
 		view->cached_ = cached;
 		agx_bo_hold_init(hold, backing, bytes, owned, cached);
-		if (&iokit_physical_descriptor_close_notify != NULL) {
-			if (iokit_physical_descriptor_close_notify(view, agx_bo_view_closed, hold) != KERN_SUCCESS) {
-				__atomic_add_fetch(&agx_retire_q.init_fail, 1, __ATOMIC_RELAXED);
-				view->release();
-				view = NULL;
-			}
-		} else {
-			/* The close hook is absent: this view never owns a deferred hold. */
-			hold->refs = 1;
+#if OPD2515_HAVE_PGPU_CLOSE_HOOK
+		if (iokit_physical_descriptor_close_notify(view, agx_bo_view_closed, hold) != KERN_SUCCESS) {
+			__atomic_add_fetch(&agx_retire_q.init_fail, 1, __ATOMIC_RELAXED);
+			view->release();
+			view = NULL;
 		}
+#else
+		/* No device-pager close hook: the BO slot owns the only hold reference. */
+		hold->refs = 1;
+#endif
 	}
 	if (view == NULL && hold != NULL) {
 		IODelete(hold, AgxBoHoldNode, 1);
