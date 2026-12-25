@@ -16,8 +16,6 @@ constexpr uint64_t kDsiSize = 0x00002000ULL;
 constexpr uint64_t kSmmuPhys = 0x15000000ULL;
 constexpr uint64_t kSmmuSize = 0x000d0000ULL;
 constexpr uint64_t kPktPhys = 0xff2ff000ULL;
-constexpr uint32_t kPanelWidth = 1680;
-constexpr uint32_t kPanelHeight = 2520;
 
 constexpr uint32_t kDsiCtrl = 0x004;
 constexpr uint32_t kDsiStatus = 0x008;
