@@ -278,6 +278,16 @@ for i, (name, word) in enumerate(compiled):
             f'Slot {i} ({name}) signed with IA, address diversity and original diversity {slots[i][1]:#x}')
 family = range(*(int(x, 16) for x in abi['family_text'])) if 'family_text' in abi else range(0xfffffe000a27c000, 0xfffffe000a29a000)
 bindings = {name: int(va, 16) + slide for name, va in abi['bindings'].items()}
+# IOAcceleratorES original base (24A446, 168-entry IOService shape): the staged AGXAccelerator calls it.
+_acc_path = ROOT / 'scripts/data/ioaccelerator-base-abi-24A446.json'
+require(_acc_path.is_file(), '24A446 IOAcceleratorES ABI plan missing')
+_acc = json.loads(_acc_path.read_text())
+_acc_slide = int(_acc['collection_slide'], 16)
+bindings.update({
+    '__ZN15IOAcceleratorESC2EPK11OSMetaClass': int(_acc['protected_compatible_constructor_aliases'][0], 16) + _acc_slide,
+    '__ZN15IOAcceleratorESD2Ev': int(_acc['nondeleting_destructor'], 16) + _acc_slide,
+    '__ZN15IOAcceleratorES10gMetaClassE': int(_acc['metaclass'], 16) + _acc_slide,
+})
 owned, native = [], []
 for i, (name, _) in enumerate(compiled):
     if name.startswith(('__ZN19NativeLegacyDisplay', '__ZNK19NativeLegacyDisplay')):
@@ -351,7 +361,7 @@ require('__ZN11IOHIDDevice10handleOpenEP9IOServicejPv' in bindings, 'Missing HID
 print('Verified all 207 IOHIDDevice slots and imports')
 
 DATA = {'__ZN25IOMobileFramebufferLegacy10gMetaClassE', '__ZTV25IOMobileFramebufferLegacy',
-        '__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice'}
+        '__ZN11IOHIDDevice10gMetaClassE', '__ZTV11IOHIDDevice', '__ZN15IOAcceleratorES10gMetaClassE'}
 text, addresses = '.text\n.p2align 2\n', ''
 for name, va in sorted(bindings.items()):
     target = f'{va:#x}'
@@ -483,6 +493,14 @@ gpu_fw_asm = KITS / 'Opd2515GpuFw.S'
 if GPU_LINK:
     compile_cpp(gpu_source, OUT / 'Opd2515GpuProbe.o',
                 ['-Wno-unused-const-variable', '-Wno-unused-function', '-Wno-unused-variable'])
+    accel_source = KITS / 'Opd2515AgxAccelerator.cpp'
+    compile_cpp(accel_source, OUT / 'Opd2515AgxAccelerator.o',
+                ['-I', str(KITS), '-Wno-unused-const-variable', '-Wno-unused-function', '-Wno-unused-variable',
+                 '-Wno-deprecated-declarations', '-Wno-sign-conversion', '-Wno-shorten-64-to-32'])
+    accel_late = OUT / 'Opd2515AgxAccelerator.late.o'
+    run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func',
+         '--globalize-symbol=__GLOBAL__sub_I_Opd2515AgxAccelerator.cpp',
+         OUT / 'Opd2515AgxAccelerator.o', accel_late])
     run(['xcrun', 'clang', '-target', TRIPLE, '-c', gpu_fw_asm, '-o', OUT / 'Opd2515GpuFw.o'])
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeKeyStoreEvents'], text=True), end='')
 keyevents = ROOT / 'build/apple-key-store-state'
@@ -504,7 +522,7 @@ archive_members = [late, OUT / 'original-bindings.o', OUT / 'original-addresses.
 if DPU_LINK:
     archive_members.append(OUT / 'Opd2515DpuProbe.o')
 if GPU_LINK:
-    archive_members += [OUT / 'Opd2515GpuProbe.o', OUT / 'Opd2515GpuFw.o']
+    archive_members += [OUT / 'Opd2515GpuProbe.o', accel_late, OUT / 'Opd2515GpuFw.o']
 run(['xcrun', 'ar', 'rcs', archive, *archive_members])
 
 sources = [
@@ -533,6 +551,9 @@ sources = [
     KITS / 'Opd2515PowerProto.h',
     gpu_fw_asm,
     gpu_source,
+    KITS / 'Opd2515AgxAccelerator.cpp',
+    KITS / 'Opd2515AgxBoHold.h',
+    KITS / 'OriginalAcceleratorABI.h',
 ]
 
 (OUT / 'build-report.json').write_text(json.dumps(dict(

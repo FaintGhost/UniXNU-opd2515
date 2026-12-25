@@ -90,7 +90,7 @@ static constexpr uint64_t kZapFwSize = 12088;
 extern "C" {
 volatile uint32_t opd2515_gpu_telemetry[kOpdGpuTelemetryCount];
 }
-static_assert(kOpdGpuTelemetryCount == 73, "opd2515 GPU telemetry layout");
+static_assert(kOpdGpuTelemetryCount == 82, "opd2515 GPU telemetry layout");
 
 #ifndef VM_WIMG_IO
 #define VM_WIMG_IO 0x2
@@ -4272,6 +4272,9 @@ done:
 void runPersistentStage4(unsigned mode) {
     const unsigned rawLevel = mode;
     const unsigned flags    = mode & ~0xfu;
+    setGpuTelemetry(kOpdGpuTelemetryStage, 2u);
+    setGpuTelemetry(kOpdGpuTelemetryProbe, 0x100u | (mode << 8));
+    setGpuTelemetry(kOpdGpuTelemetryErrorStage, 0u);
     __atomic_store_n(&gGpuAcdReq, (flags & kGpuProbeFlagAcd) ? 1u : 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&gGpuActlrTarget, (flags & kGpuProbeFlagActlr) ? kActlrAdrenoStock : kActlrAdrenoGmu, __ATOMIC_RELEASE);
     __atomic_store_n(&gGpuLlccReq, (flags & kGpuProbeFlagLlcc) ? 1u : 0u, __ATOMIC_RELEASE);
@@ -4301,9 +4304,12 @@ void runPersistentStage4(unsigned mode) {
         }
     }
 
+    setGpuTelemetry(kOpdGpuTelemetryProbe, ((gGcc ? 1u : 0u) | (gGpu ? 2u : 0u) | (gSmmu ? 4u : 0u)) | (mode << 8));
     if (!gGcc || !gGpu || !gSmmu || !gCmdDbVa) {
         IOLog("OPD2515-GPU: MMIO map failed (gcc=%p gpu=%p smmu=%p cmddb=%p)\n",
               (void *)gGcc, (void *)gGpu, (void *)gSmmu, (void *)gCmdDbVa);
+        setGpuTelemetry(kOpdGpuTelemetryErrorStage, 1u);
+        setGpuTelemetry(kOpdGpuTelemetryStage, 4u);
         goto cleanup_maps;
     }
 
@@ -4320,6 +4326,8 @@ void runPersistentStage4(unsigned mode) {
         if (!fwOk || !tblOk) {
             IOLog("OPD2515-GPU: prerequisites missing (fw=%u tables=%u); stopping before any write\n",
                   fwOk ? 1u : 0u, tblOk ? 1u : 0u);
+            setGpuTelemetry(kOpdGpuTelemetryErrorStage, fwOk ? 3u : 2u);
+            setGpuTelemetry(kOpdGpuTelemetryStage, 4u);
             goto cleanup_maps;
         }
     }
@@ -4351,6 +4359,10 @@ void runPersistentStage4(unsigned mode) {
             sm8845_usbcon_printf("\r\n[gpu] bringup FAILED (mem=%u pwr=%u smmu=%u gmu=%u chip=0x%08x)\r\n",
                                  gmuMemOk ? 1u : 0u, pwrOk ? 1u : 0u, smmuOk ? 1u : 0u, gmuOk ? 1u : 0u, gChipId);
         }
+        if (!gmuOk) {
+            setGpuTelemetry(kOpdGpuTelemetryErrorStage, !gmuMemOk ? 4u : !pwrOk ? 5u : !smmuOk ? 6u : 7u);
+            setGpuTelemetry(kOpdGpuTelemetryStage, 4u);
+        }
         if (gmuOk) {
             ok = (mode >= 4) ? coreUp(mode) : true;
             if (!ok) {
@@ -4379,6 +4391,15 @@ void runPersistentStage4(unsigned mode) {
                           gChipId, oppSpeed, gGpuMhz[oppSpeed], gLastFence, __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE));
                     sm8845_usbcon_printf("\r\n[gpu] Stage 4.4 LIVE (chip=0x%08x opp=%u/%uMHz cc=%u)\r\n",
                                          gChipId, oppSpeed, gGpuMhz[oppSpeed], __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE));
+                    setGpuTelemetry(kOpdGpuTelemetryCoreStage, 16u);
+                    setGpuTelemetry(kOpdGpuTelemetryLive, 1u);
+                    setGpuTelemetry(kOpdGpuTelemetryCcLive, __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE));
+                    setGpuTelemetry(kOpdGpuTelemetryFenceIssued, gLastFence);
+                    setGpuTelemetry(kOpdGpuTelemetryFenceRetired, gFenceView ? gFenceView[kFenceOff / 4u] : 0u);
+                    setGpuTelemetry(kOpdGpuTelemetryGpuOpp, oppSpeed);
+                    setGpuTelemetry(kOpdGpuTelemetryGpuMhz, gGpuMhz[oppSpeed]);
+                    setGpuTelemetry(kOpdGpuTelemetryGpuBwKbps, __atomic_load_n(&gCurGpuBwKbps, __ATOMIC_ACQUIRE));
+                    setGpuTelemetry(kOpdGpuTelemetryAperture, __atomic_load_n(&gApertureOk, __ATOMIC_ACQUIRE) ? 1u : 0u);
                     (void)opd2515_agx_publish("opd2515-a829");
 
                     // Stay alive permanently serving AGXAccelerator; also runs hot-toggle GPU DCVS (16ms) & 2s watchdog.
@@ -4412,6 +4433,19 @@ void runPersistentStage4(unsigned mode) {
                         if (nowAbs > lastWatchAbs) absolutetime_to_nanoseconds(nowAbs - lastWatchAbs, &watchNs);
                         if (watchNs < 2000ULL * NSEC_PER_MSEC) continue;
                         lastWatchAbs = nowAbs;
+                        {
+                            uint32_t used = 0u;
+                            if (gSpaces) for (uint32_t i = 0; i < kMaxSpaces; ++i) if (gSpaces[i].used) used++;
+                            setGpuTelemetry(kOpdGpuTelemetryLive, __atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) ? 1u : 0u);
+                            setGpuTelemetry(kOpdGpuTelemetryCcLive, __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE));
+                            setGpuTelemetry(kOpdGpuTelemetryFenceIssued, __atomic_load_n(&gLastFence, __ATOMIC_ACQUIRE));
+                            setGpuTelemetry(kOpdGpuTelemetryFenceRetired, gFenceView ? gFenceView[kFenceOff / 4u] : 0u);
+                            setGpuTelemetry(kOpdGpuTelemetrySpacesUsed, used);
+                            setGpuTelemetry(kOpdGpuTelemetryGpuOpp, __atomic_load_n(&gCurGpuOpp, __ATOMIC_ACQUIRE));
+                            setGpuTelemetry(kOpdGpuTelemetryGpuMhz, __atomic_load_n(&gCurGpuMhz, __ATOMIC_ACQUIRE));
+                            setGpuTelemetry(kOpdGpuTelemetryGpuBwKbps, __atomic_load_n(&gCurGpuBwKbps, __ATOMIC_ACQUIRE));
+                            setGpuTelemetry(kOpdGpuTelemetryAperture, __atomic_load_n(&gApertureOk, __ATOMIC_ACQUIRE) ? 1u : 0u);
+                        }
 
                         if ((++ipsPoll % 5u) == 0u) {
                             (void)opd2515_dump_ws_crash(0);
@@ -5006,8 +5040,6 @@ void opd2515_gpu_get_telemetry(Opd2515GpuTelemetry *out) {
 }
 
 
-__attribute__((weak, visibility("hidden"))) bool opd2515_agx_publish(const char *why) { (void)why; IOLog("OPD2515-GPU: accelerator not linked (publish skipped)\n"); return false; }
-__attribute__((weak, visibility("hidden"))) void opd2515_agx_withdraw(const char *why) { (void)why; }
 __attribute__((weak, visibility("hidden"))) int opd2515_dump_ws_crash(int force) { (void)force; return 0; }
 __attribute__((weak, visibility("hidden"))) void sm8845_usbcon_printf(const char *, ...) {}
 __attribute__((weak, visibility("hidden"))) void sm8845_usbcon_register_cmd(int (*)(const char *)) {}
