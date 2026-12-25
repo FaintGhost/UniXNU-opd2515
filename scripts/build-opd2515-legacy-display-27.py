@@ -427,8 +427,8 @@ compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 
 keystore_source = KITS / 'KeyStoreProbe.cpp'
 compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
+# Keep the DPU source in provenance while excluding it from the default force-loaded archive.
 dpu_source = KITS / 'Opd2515DpuProbe.cpp'
-compile_cpp(dpu_source, OUT / 'Opd2515DpuProbe.o')
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeKeyStoreEvents'], text=True), end='')
 keyevents = ROOT / 'build/apple-key-store-state'
 keyevents_late = keyevents / 'NativeKeyStoreEvents.late.o'
@@ -445,7 +445,7 @@ archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
 run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
      OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
-     OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o', OUT / 'Opd2515DpuProbe.o'])
+     OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o'])
 
 sources = [
     spi / 'GeniSpi.c', spi / 'GeniSpi.h', KITS / 'Opd2515Goodix.cpp', KITS / 'Opd2515Goodix.h',
