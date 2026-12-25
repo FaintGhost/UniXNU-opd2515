@@ -1060,10 +1060,11 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              t[kOpdGpuTelemetryCoreTest2], t[kOpdGpuTelemetryCoreFence], t[kOpdGpuTelemetryCoreRptr],
              t[kOpdGpuTelemetryCoreInt0], t[kOpdGpuTelemetryCoreIrqCount], t[kOpdGpuTelemetryCoreZap]);
     at = put(out, at, cap, row, sizeof row);
-    snprintf(row, sizeof row, "[opd gpu6] live=%u cc=%u fence=%u/%u opp=%u mhz=%u bw=%uK spaces=%u ap=%u",
+    snprintf(row, sizeof row, "[opd gpu6] live=%u cc=%u fence=%u/%u opp=%u mhz=%u bw=%uK spaces=%u ap=%u agx=%08x opens=%u",
              t[kOpdGpuTelemetryLive], t[kOpdGpuTelemetryCcLive], t[kOpdGpuTelemetryFenceIssued],
              t[kOpdGpuTelemetryFenceRetired], t[kOpdGpuTelemetryGpuOpp], t[kOpdGpuTelemetryGpuMhz],
-             t[kOpdGpuTelemetryGpuBwKbps], t[kOpdGpuTelemetrySpacesUsed], t[kOpdGpuTelemetryAperture]);
+             t[kOpdGpuTelemetryGpuBwKbps], t[kOpdGpuTelemetrySpacesUsed], t[kOpdGpuTelemetryAperture],
+             t[kOpdGpuTelemetryAgxStatus], t[kOpdGpuTelemetryAgxOpens]);
     at = put(out, at, cap, row, sizeof row);
   }
   if (log_display_on && &native_legacy_content_count && native_legacy_content_count) {

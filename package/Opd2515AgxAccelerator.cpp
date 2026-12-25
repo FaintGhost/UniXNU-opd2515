@@ -77,6 +77,8 @@
 
 #if defined(XNU_TARGET_OS_OSX) || defined(XNU_TARGET_OS_IOS)
 
+extern "C" { volatile uint32_t opd2515_agx_status_word = 0u; volatile uint32_t opd2515_agx_open_count = 0u; }
+
 extern "C" void proc_selfname(char * buf, int size);
 extern "C" int proc_selfpid(void);
 static uint32_t native_gop_swaps_accepted(void) { return 0; }
@@ -3799,6 +3801,7 @@ AGXAccelerator::newUserClient(task_t owningTask, void * securityID, UInt32 type,
 	if (handler != NULL) {
 		*handler = NULL;
 	}
+	__atomic_add_fetch(&opd2515_agx_open_count, 1u, __ATOMIC_RELAXED);
 	(void)PE_parse_boot_argn("iceagx_client", &client, sizeof(client));
 	if (client != 0 && (type >> 16) == kAGXOpenType && (type & 0xffff) != 0) {
 		agx_mark(type & 0xffff);        /* a progress marker, refused (above agx_mark) */
@@ -4786,6 +4789,7 @@ agx_accelerator_publish(const char * why)
 	}
 	nub->registerService(kIOServiceSynchronous);
 	agx_nub = nub;
+	__atomic_fetch_or(&opd2515_agx_status_word, 1u, __ATOMIC_RELEASE);
 	ok = true;
 
 	/* what Metal's discovery does: IOServiceMatching("IOAcceleratorES") */

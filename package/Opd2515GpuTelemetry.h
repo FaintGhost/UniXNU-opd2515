@@ -86,5 +86,7 @@ enum {
     kOpdGpuTelemetrySpacesUsed,
     kOpdGpuTelemetryGpuBwKbps,
     kOpdGpuTelemetryAperture,
+    kOpdGpuTelemetryAgxStatus,
+    kOpdGpuTelemetryAgxOpens,
     kOpdGpuTelemetryCount
 };

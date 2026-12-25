@@ -89,8 +89,10 @@ static constexpr uint64_t kZapFwSize = 12088;
 
 extern "C" {
 volatile uint32_t opd2515_gpu_telemetry[kOpdGpuTelemetryCount];
+volatile uint32_t opd2515_agx_status_word = 0u;
+volatile uint32_t opd2515_agx_open_count = 0u;
 }
-static_assert(kOpdGpuTelemetryCount == 82, "opd2515 GPU telemetry layout");
+static_assert(kOpdGpuTelemetryCount == 84, "opd2515 GPU telemetry layout");
 
 #ifndef VM_WIMG_IO
 #define VM_WIMG_IO 0x2
@@ -4400,7 +4402,11 @@ void runPersistentStage4(unsigned mode) {
                     setGpuTelemetry(kOpdGpuTelemetryGpuMhz, gGpuMhz[oppSpeed]);
                     setGpuTelemetry(kOpdGpuTelemetryGpuBwKbps, __atomic_load_n(&gCurGpuBwKbps, __ATOMIC_ACQUIRE));
                     setGpuTelemetry(kOpdGpuTelemetryAperture, __atomic_load_n(&gApertureOk, __ATOMIC_ACQUIRE) ? 1u : 0u);
-                    (void)opd2515_agx_publish("opd2515-a829");
+                    {
+                        const bool pub = opd2515_agx_publish("opd2515-a829");
+                        setGpuTelemetry(kOpdGpuTelemetryAgxStatus, __atomic_load_n(&opd2515_agx_status_word, __ATOMIC_ACQUIRE) | (pub ? 1u : 0u));
+                        setGpuTelemetry(kOpdGpuTelemetryAgxOpens, __atomic_load_n(&opd2515_agx_open_count, __ATOMIC_ACQUIRE));
+                    }
 
                     // Stay alive permanently serving AGXAccelerator; also runs hot-toggle GPU DCVS (16ms) & 2s watchdog.
                     uint32_t lastLoggedFsr = 0;
@@ -4445,6 +4451,8 @@ void runPersistentStage4(unsigned mode) {
                             setGpuTelemetry(kOpdGpuTelemetryGpuMhz, __atomic_load_n(&gCurGpuMhz, __ATOMIC_ACQUIRE));
                             setGpuTelemetry(kOpdGpuTelemetryGpuBwKbps, __atomic_load_n(&gCurGpuBwKbps, __ATOMIC_ACQUIRE));
                             setGpuTelemetry(kOpdGpuTelemetryAperture, __atomic_load_n(&gApertureOk, __ATOMIC_ACQUIRE) ? 1u : 0u);
+                            setGpuTelemetry(kOpdGpuTelemetryAgxStatus, __atomic_load_n(&opd2515_agx_status_word, __ATOMIC_ACQUIRE));
+                            setGpuTelemetry(kOpdGpuTelemetryAgxOpens, __atomic_load_n(&opd2515_agx_open_count, __ATOMIC_ACQUIRE));
                         }
 
                         if ((++ipsPoll % 5u) == 0u) {
