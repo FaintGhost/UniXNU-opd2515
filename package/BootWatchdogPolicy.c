@@ -176,7 +176,17 @@ int sheng_boot_watchdog_policy(void *process, uint64_t scratch) {
  if(st.st_uid!=0 || st.st_gid!=0 || !S_ISREG(st.st_mode) || (st.st_mode&0777)!=0644 || st.st_size!=(off_t)(strlen(policy)))error=EINVAL;
  done:
  if(fd>=0){struct close_args cl={.fd=fd};int e=POLICY_CALL("launch policy close", sys_close(p,&cl,&result));if(!error)error=e;}
- // 24A446's launchd keeps the original policy when this migration marker exists. Keep the marker untouched until policy loading is isolated.
+ // A real empty migration marker selects the qualified modern override loader.
+ if(!error) {
+  const char *marker="/private/var/db/com.apple.xpc.launchd/disabled.migrated";
+  error=copyout(marker,scratch,strlen(marker)+1);
+  if(!error) {
+   struct open_args mark={.path=scratch,.flags=O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,.mode=0644};
+   error=POLICY_CALL("launch policy marker open", open(p,&mark,&result));
+   if(!error){struct close_args cl={.fd=result};error=POLICY_CALL("launch policy close", sys_close(p,&cl,&result));}
+   else if(error==EEXIST)error=0;
+  }
+ }
  sheng_watchdog_policy_status=error;
  if(lite==2 && !error)printf("sheng launch policy: disabled com.apple.iconservices.iconservicesagent\n");
  printf("sheng bring-up watchdogd launch policy: %d (hardware watchdog not implemented)\n",error);
