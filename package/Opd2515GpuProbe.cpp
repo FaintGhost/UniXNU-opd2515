@@ -3855,6 +3855,219 @@ void coreDown() {
 volatile uint32_t gCcLive = 0u;
 uint32_t gCcProbeK[4] = { 0u, 0u, 0u, 0u };
 
+// Verifies CPU VA is hardware WB-RWA via AT S1E1R (PAR_EL1 == 0xff), then submits CP_MEMCPY on
+// non-shareable non-cacheable (control) vs write-back inner-shareable (kPteCoreWb) pages.
+// Enables gCcLive = 7 (owned BOs coherent + RO/RW imports hardware-snooped) ONLY when hardware snooping is proven.
+__attribute__((noinline))
+__attribute__((noinline))
+void gpuCcProbe() {
+    uint32_t ccArg = 2u;
+    (void)PE_parse_boot_argn("iceagx_cc", &ccArg, sizeof(ccArg));
+    if (ccArg < 2u) {
+        __atomic_store_n(&gCcLive, 0u, __ATOMIC_RELEASE);
+        IOLog("OPD2515-GPU: cc_probe skipped (iceagx_cc=%u)\n", ccArg);
+        return;
+    }
+
+    constexpr uint64_t kCcIova   = kWindowBase + 0x800000ULL;
+    constexpr uint64_t kCcIbIova = kCcIova + 0x200000ULL;
+    constexpr uint32_t kCcTries  = 3u;
+    constexpr uint32_t kCcDw     = 25u;
+    constexpr uint64_t kPteCoreNoSnoop = kPteCore & ~(3ULL << 8); // SH=0 (Non-Shareable), AttrIndx=0 (NC)
+
+    IOBufferMemoryDescriptor *setDesc[2] = { nullptr, nullptr };
+    IOBufferMemoryDescriptor *ibDesc = nullptr;
+    vm_offset_t setVa[2] = { 0, 0 };
+    vm_offset_t ibVa = 0;
+    uint32_t sp = ~0u;
+    uint32_t k[4] = { 0u, 0u, 0u, 0u };
+    uint32_t tries = 0u;
+    uint32_t parAttr = 0u;
+    bool parOk = false;
+    const char *stop = nullptr;
+    bool pass = false;
+    bool kept = false;
+    const char *mode = "FAIL";
+
+    const IOOptionBits opts = static_cast<IOOptionBits>(kIODirectionInOut) |
+                              static_cast<IOOptionBits>(kIOMemoryMapperNone);
+    for (unsigned s = 0; s < 2u; ++s) {
+        setDesc[s] = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+            kernel_task, opts, 4u * kTableBytes, kPhysMask36);
+        if (!setDesc[s] || setDesc[s]->prepare() != kIOReturnSuccess) {
+            stop = "no set mem";
+            goto out;
+        }
+        setVa[s] = reinterpret_cast<vm_offset_t>(setDesc[s]->getBytesNoCopy());
+        bzero(reinterpret_cast<void *>(setVa[s]), 4u * kTableBytes);
+    }
+    // Verify via ARM64 hardware AT S1E1R that setVa[0] is mapped Normal Write-Back RWA (MAIR 0xff) on CPU.
+    {
+        const boolean_t prevIrq = ml_set_interrupts_enabled(FALSE);
+        uint64_t par = 1ULL;
+        __asm__ volatile("at s1e1r, %1\n\tisb\n\tmrs %0, par_el1" : "=r"(par) : "r"(setVa[0]) : "memory");
+        ml_set_interrupts_enabled(prevIrq);
+        parOk = ((par & 1ULL) == 0ULL);
+        parAttr = static_cast<uint32_t>((par >> 56) & 0xffu);
+    }
+    ibDesc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task, opts, kTableBytes, kPhysMask36);
+    if (!ibDesc || ibDesc->prepare() != kIOReturnSuccess) {
+        stop = "no ib mem";
+        goto out;
+    }
+    ibVa = reinterpret_cast<vm_offset_t>(ibDesc->getBytesNoCopy());
+    bzero(reinterpret_cast<void *>(ibVa), kTableBytes);
+
+    if (opd2515_gpu_space_create(&sp) != 0) {
+        sp = ~0u;
+        stop = "no space";
+        goto out;
+    }
+
+    for (uint32_t a = 0; a < kCcTries && !stop; ++a) {
+        volatile uint32_t *ib = reinterpret_cast<volatile uint32_t *>(ibVa + 256u * a);
+        uint32_t n = 0;
+        for (uint32_t s = 0; s < 2u && !stop; ++s) {
+            const uint64_t base = kCcIova + 0x40000ULL * a + 0x10000ULL * s;
+            const uint64_t pteAttr = (s == 1u) ? kPteCoreWb : kPteCoreNoSnoop;
+            for (uint32_t pg = 0; pg < 4u && !stop; ++pg) {
+                IOByteCount segLen = 0;
+                const uint64_t pa = setDesc[s]->getPhysicalSegment(pg * kTableBytes, &segLen, kIOMemoryMapperNone);
+                if (!pa || gpuAgxMapAttr(sp, base + 4096ULL * pg, &pa, 1u, (pg == 0u || pg == 2u), pteAttr) != 0) {
+                    stop = "map refused";
+                }
+            }
+            for (uint32_t pg = 0; pg < 4u; pg += 2u) {
+                ib[n++] = makePkt7(kCpMemcpy, 5u);
+                ib[n++] = 1024u;
+                ib[n++] = static_cast<uint32_t>(base + 4096ULL * pg);
+                ib[n++] = static_cast<uint32_t>((base + 4096ULL * pg) >> 32);
+                ib[n++] = static_cast<uint32_t>(base + 4096ULL * (pg + 1u));
+                ib[n++] = static_cast<uint32_t>((base + 4096ULL * (pg + 1u)) >> 32);
+            }
+        }
+        ib[n++] = makePkt7(kCpWaitMemWrites, 0u);
+    }
+    if (!stop) {
+        IOByteCount segLen = 0;
+        const uint64_t ibPa = ibDesc->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone);
+        if (!ibPa || opd2515_gpu_agx_map_cc(sp, kCcIbIova, &ibPa, 1u, true, false) != 0) {
+            stop = "ib map refused";
+        }
+    }
+    toMemory(ibVa, kTableBytes);
+
+    for (uint32_t a = 0; a < kCcTries && !stop && !pass; ++a) {
+        const uint32_t salt = 0x12500000u + 0x100000u * a;
+        const uint64_t reqIb = kCcIbIova + 256u * a;
+        uint32_t reqDw = kCcDw;
+        uint32_t f = 0;
+
+        tries = a + 1u;
+        for (uint32_t s = 0; s < 2u; ++s) {
+            volatile uint32_t *p = reinterpret_cast<volatile uint32_t *>(setVa[s]);
+            for (uint32_t j = 0; j < 1024u; ++j) {
+                p[j]          = salt + j;
+                p[1024u + j]  = 0u;
+                p[2048u + j]  = salt + 0x4000u + j;
+                p[3072u + j]  = 0u;
+            }
+            toMemory(setVa[s], 4u * kTableBytes);
+        }
+        // Dirty 64 cache lines in page 0 (for GPU read test) and populate CPU cache for page 3 (for GPU write test).
+        for (uint32_t line = 0; line < 64u; ++line) {
+            const uint32_t j = ((line * 17u + a) % 64u) * 16u;
+            for (uint32_t s = 0; s < 2u; ++s) {
+                volatile uint32_t *p = reinterpret_cast<volatile uint32_t *>(setVa[s]);
+                p[j] = p[j] + 0x2000u;
+                (void)p[3072u + j];
+            }
+        }
+        __asm__ volatile("dsb sy" ::: "memory");
+        if (opd2515_gpu_agx_submit(sp, &reqIb, &reqDw, 1u, &f) != 0) {
+            stop = "submit refused";
+            break;
+        }
+        if (opd2515_gpu_wait(f, 500u) != 0) {
+            stop = "fence timeout 500ms";
+            kept = true;
+            break;
+        }
+        k[0] = k[1] = k[2] = k[3] = 0u;
+        for (uint32_t s = 0; s < 2u; ++s) {
+            volatile uint32_t *p = reinterpret_cast<volatile uint32_t *>(setVa[s]);
+            for (uint32_t j = 0; j < 1024u; ++j) {
+                k[2u + s] += (p[3072u + j] == salt + 0x4000u + j) ? 1u : 0u;
+            }
+            toMemory(setVa[s] + kTableBytes, kTableBytes);
+            for (uint32_t j = 0; j < 1024u; j += 16u) {
+                k[s] += (p[1024u + j] == (s == 0u ? (salt + j) : (salt + 0x2000u + j))) ? 1u : 0u;
+            }
+        }
+        const bool cpuIsWb = (parOk && parAttr == 0xffu);
+        const bool wbSnoops = (k[1] == 64u && k[3] == 1024u);
+        const bool ctrlSplit = (k[0] >= 48u && k[2] <= 256u);
+        const bool hwAlways = (k[0] == 0u && k[2] == 1024u);
+        if (cpuIsWb && wbSnoops && (ctrlSplit || hwAlways)) {
+            pass = true;
+            mode = ctrlSplit ? "PASS(split)" : "PASS(hw_always)";
+        }
+    }
+
+out:
+    if (!kept) {
+        if (sp != ~0u) opd2515_gpu_space_destroy(sp);
+        for (unsigned s = 0; s < 2u; ++s) {
+            if (setDesc[s]) {
+                if (setVa[s]) toMemory(setVa[s], 4u * kTableBytes);
+                setDesc[s]->complete();
+                setDesc[s]->release();
+            }
+        }
+        if (ibDesc) {
+            ibDesc->complete();
+            ibDesc->release();
+        }
+    }
+    for (unsigned i = 0; i < 4u; ++i) gCcProbeK[i] = k[i];
+    const uint32_t live = pass ? 7u : 0u;
+    __atomic_store_n(&gCcLive, live, __ATOMIC_RELEASE);
+    IOLog("OPD2515-GPU: cc_probe try=%u/%u par=0x%02x(ok=%u) read(ctrl=%u/64 wb=%u/64) write(ctrl=%u/1024 wb=%u/1024) -> %s (cc_live=%u)\n",
+          tries, kCcTries, parAttr, parOk ? 1u : 0u, k[0], k[1], k[2], k[3], stop ? stop : mode, live);
+    sm8845_usbcon_printf("\r\n[gpu] cc_probe: %s (try=%u par=0x%02x k=%u/%u/%u/%u cc_live=%u)\r\n",
+                         stop ? stop : mode, tries, parAttr, k[0], k[1], k[2], k[3], live);
+}
+
+
+GpuSpace *spaceGetLocked(uint32_t id) {
+    if (!gSpaces || id >= kMaxSpaces || !gSpaces[id].used) return nullptr;
+    return &gSpaces[id];
+}
+
+void spaceFreeResources(GpuSpace &s) {
+    for (uint32_t i = 0; i < kL3Slots; ++i) {
+        if (s.l3Descs[i]) {
+            s.l3Descs[i]->complete(kIODirectionInOut);
+            s.l3Descs[i]->release();
+            s.l3Descs[i] = nullptr;
+            s.l3Va[i] = nullptr;
+            s.l3Pa[i] = 0;
+        }
+    }
+    if (s.l1l2Desc) {
+        s.l1l2Desc->complete(kIODirectionInOut);
+        s.l1l2Desc->release();
+        s.l1l2Desc = nullptr;
+    }
+    s.l1 = nullptr;
+    s.l1Pa = 0;
+    for (unsigned k = 0; k < 4; ++k) { s.l2[k] = nullptr; s.l2Pa[k] = 0; }
+    s.used = false;
+    s.asid = 0;
+}
+
+
 }  // namespace
 
 
@@ -4056,16 +4269,699 @@ done:
     return ok;
 }
 
+void runPersistentStage4(unsigned mode) {
+    const unsigned rawLevel = mode;
+    const unsigned flags    = mode & ~0xfu;
+    __atomic_store_n(&gGpuAcdReq, (flags & kGpuProbeFlagAcd) ? 1u : 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gGpuActlrTarget, (flags & kGpuProbeFlagActlr) ? kActlrAdrenoStock : kActlrAdrenoGmu, __ATOMIC_RELEASE);
+    __atomic_store_n(&gGpuLlccReq, (flags & kGpuProbeFlagLlcc) ? 1u : 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gCpuLlccReq, (flags & kGpuProbeFlagCpuLlcc) ? 1u : 0u, __ATOMIC_RELEASE);
+
+    // Caller (gpuStage2Thread) already waited for mountroot.
+
+    IOLog("OPD2515-GPU: === Stage 4 probe start (gpuprobe=0x%x mode=%u acd=%u actlr=0x%x llcc=%u cpullcc=%u) ===\n",
+          rawLevel, mode, __atomic_load_n(&gGpuAcdReq, __ATOMIC_ACQUIRE),
+          __atomic_load_n(&gGpuActlrTarget, __ATOMIC_ACQUIRE),
+          __atomic_load_n(&gGpuLlccReq, __ATOMIC_ACQUIRE),
+          __atomic_load_n(&gCpuLlccReq, __ATOMIC_ACQUIRE));
+    gScmLock = IOLockAlloc();
+    gGcc = ml_io_map_unmappable(kGccPhys, kGccSize, VM_WIMG_IO);
+    gGpu = ml_io_map_unmappable(kGpuPhys, kGpuSize, VM_WIMG_IO);
+    gSmmu = ml_io_map_unmappable(kSmmuPhys, kSmmuSize, VM_WIMG_IO);
+    gCmdDbVa = ml_io_map_unmappable(kCmdDbPhys, kCmdDbSize, VM_WIMG_WCOMB);
+    gCmdDb = reinterpret_cast<const volatile uint8_t *>(gCmdDbVa);
+    gLlcc0   = ml_io_map_unmappable(kLlcc0Phys,        kLlccMapSize, VM_WIMG_IO);
+    gLlccOr  = ml_io_map_unmappable(kLlccBcastOrPhys,  kLlccMapSize, VM_WIMG_IO);
+    gLlccAnd = ml_io_map_unmappable(kLlccBcastAndPhys, kLlccMapSize, VM_WIMG_IO);
+
+    // Wave 4 T4.1: Optional boot-arg activation of Alor CPUSS SCID=1 (4.5 MiB LLCC, no GPU/GMU dependency).
+    if (__atomic_load_n(&gCpuLlccReq, __ATOMIC_ACQUIRE) != 0u && gLlcc0 && gLlccOr && gLlccAnd) {
+        if (llccConfigAndActivate(opd2515_power::kAlorLlccCpussSpec)) {
+            __atomic_store_n(&gCpuLlccOn, 1u, __ATOMIC_RELEASE);
+        }
+    }
+
+    if (!gGcc || !gGpu || !gSmmu || !gCmdDbVa) {
+        IOLog("OPD2515-GPU: MMIO map failed (gcc=%p gpu=%p smmu=%p cmddb=%p)\n",
+              (void *)gGcc, (void *)gGpu, (void *)gSmmu, (void *)gCmdDbVa);
+        goto cleanup_maps;
+    }
+
+    // Step 1: Always start with pure read-only survey + FW & HFI table verification
+    takeSnapshot(gFound, false);
+    {
+        const bool fwOk = fwCheck();
+        const bool tblOk = buildHfiTables();
+        if (mode < 2) {
+            IOLog("OPD2515-GPU: Stage 4.1 RO survey complete (writes=%u fw=%u tables=%u)\n",
+                  gWriteCount, fwOk ? 1u : 0u, tblOk ? 1u : 0u);
+            goto cleanup_maps;
+        }
+        if (!fwOk || !tblOk) {
+            IOLog("OPD2515-GPU: prerequisites missing (fw=%u tables=%u); stopping before any write\n",
+                  fwOk ? 1u : 0u, tblOk ? 1u : 0u);
+            goto cleanup_maps;
+        }
+    }
+
+    // Step 2: Stage 4.2 (GMU/HFI/OOB) + Stage 4.3 (3D Core) + Stage 4.4 (Persistent Service)
+    {
+        uint32_t oppSpeed = (mode >= 7) ? 5u : 1u;
+        (void)PE_parse_boot_argn("gpu-opp", &oppSpeed, sizeof(oppSpeed));
+        if (gNumGpu > 1) {
+            if (oppSpeed < 1u) oppSpeed = 1u;
+            if (oppSpeed >= gNumGpu) oppSpeed = gNumGpu - 1u;
+        } else {
+            oppSpeed = 1u;
+        }
+
+        // T-4.1a: Send AOP QMP ACD state strictly BEFORE enabling CX GDSC (`powerUp()`).
+        // If QMP fails, abort ACD cleanly to avoid GFX voltage-margin desync.
+        if (__atomic_load_n(&gGpuAcdReq, __ATOMIC_ACQUIRE) != 0u) {
+            const bool qmpOk = sendAopAcdQmp(true);
+            __atomic_store_n(&gGpuAcdQmpOk, qmpOk ? 1u : 0u, __ATOMIC_RELEASE);
+        }
+
+        bool ok = false;
+        const bool gmuMemOk = gmuMemoryMake();
+        const bool pwrOk    = gmuMemOk && powerUp();
+        const bool smmuOk   = pwrOk && smmuContextOn();
+        const bool gmuOk    = smmuOk && gmuUp(oppSpeed);
+        if (!gmuOk) {
+            sm8845_usbcon_printf("\r\n[gpu] bringup FAILED (mem=%u pwr=%u smmu=%u gmu=%u chip=0x%08x)\r\n",
+                                 gmuMemOk ? 1u : 0u, pwrOk ? 1u : 0u, smmuOk ? 1u : 0u, gmuOk ? 1u : 0u, gChipId);
+        }
+        if (gmuOk) {
+            ok = (mode >= 4) ? coreUp(mode) : true;
+            if (!ok) {
+                sm8845_usbcon_printf("\r\n[gpu] coreUp FAILED (mode=%u chip=0x%08x)\r\n", mode, gChipId);
+            }
+            if (ok && mode >= 7) {
+                gFixedGpuOpp = oppSpeed;
+                gSubmitLock = IOLockAlloc();
+                gSpaceLock = IOLockAlloc();
+                gHfiLock = IOLockAlloc();
+                gSpaces = static_cast<GpuSpace *>(IOMallocZero(sizeof(GpuSpace) * kMaxSpaces));
+                if (gSubmitLock && gSpaceLock && gHfiLock && gSpaces) {
+                    gLastFence = gFenceView ? gFenceView[kFenceOff / 4u] : 32u;
+                    gCurSpace = kSpaceKernel;
+                    __atomic_store_n(&gApertureOk, true, __ATOMIC_RELEASE);
+                    __atomic_store_n(&gApiUp, true, __ATOMIC_RELEASE);
+                    setGpuTelemetry(kOpdGpuTelemetryStage, 3u);
+                    setGpuTelemetry(kOpdGpuTelemetryWrites, gWriteCount);
+                    setGpuTelemetry(kOpdGpuTelemetryChipId, gChipId);
+                    setGpuTelemetry(kOpdGpuTelemetryFwVersion, gFwVersion);
+                    setGpuTelemetry(kOpdGpuTelemetrySlices, rdCxm(CX_MISC_SLICE_ENABLE_FINAL) & 7u);
+                    setGpuTelemetry(kOpdGpuTelemetryErrorStage, 0u);
+                    statPublish();
+                    gpuCcProbe();
+                    IOLog("OPD2515-GPU: === Stage 4.4 PERSISTENT SERVICE LIVE (chip=0x%08x opp=%u/%uMHz fence=%u cc=%u) ===\n",
+                          gChipId, oppSpeed, gGpuMhz[oppSpeed], gLastFence, __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE));
+                    sm8845_usbcon_printf("\r\n[gpu] Stage 4.4 LIVE (chip=0x%08x opp=%u/%uMHz cc=%u)\r\n",
+                                         gChipId, oppSpeed, gGpuMhz[oppSpeed], __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE));
+                    (void)opd2515_agx_publish("opd2515-a829");
+
+                    // Stay alive permanently serving AGXAccelerator; also runs hot-toggle GPU DCVS (16ms) & 2s watchdog.
+                    uint32_t lastLoggedFsr = 0;
+                    uint32_t stallTicks = 0;
+                    uint32_t stallFence = 0;
+                    uint32_t ipsPoll = 0;
+                    uint64_t lastWatchAbs = mach_absolute_time();
+                    for (;;) {
+                        const bool wantDcvs = (__atomic_load_n(&gGpuDcvsWant, __ATOMIC_ACQUIRE) != 0u);
+                        const bool isDcvs   = (__atomic_load_n(&gGpuDcvsOn, __ATOMIC_ACQUIRE) != 0u);
+                        if (wantDcvs && !isDcvs) gpuDcvsEnable();
+                        else if (!wantDcvs && isDcvs) gpuDcvsDisable("cmd");
+
+                        const uint32_t waitMs = (__atomic_load_n(&gGpuDcvsOn, __ATOMIC_ACQUIRE) != 0u ||
+                                                 __atomic_load_n(&gGpuIfpcOn, __ATOMIC_ACQUIRE) != 0u ||
+                                                 __atomic_load_n(&gGpuIfpcWant, __ATOMIC_ACQUIRE) != 0u) ? 16u : 2000u;
+                        assert_wait_timeout(reinterpret_cast<event_t>(&gGpuDcvsEvt), THREAD_UNINT, waitMs, NSEC_PER_MSEC);
+                        (void)thread_block(THREAD_CONTINUE_NULL);
+                        if (!__atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE)) break;
+
+                        if (__atomic_load_n(&gGpuDcvsOn, __ATOMIC_ACQUIRE) != 0u) {
+                            gpuDcvsTick();
+                        }
+                        if (__atomic_load_n(&gGpuIfpcOn, __ATOMIC_ACQUIRE) != 0u ||
+                            __atomic_load_n(&gGpuIfpcWant, __ATOMIC_ACQUIRE) != 0u) {
+                            gpuIfpcTick();
+                        }
+
+                        uint64_t nowAbs = mach_absolute_time(), watchNs = 0ULL;
+                        if (nowAbs > lastWatchAbs) absolutetime_to_nanoseconds(nowAbs - lastWatchAbs, &watchNs);
+                        if (watchNs < 2000ULL * NSEC_PER_MSEC) continue;
+                        lastWatchAbs = nowAbs;
+
+                        if ((++ipsPoll % 5u) == 0u) {
+                            (void)opd2515_dump_ws_crash(0);
+                        }
+                        const uint32_t fsr = smmuReadable() ? rd32(gSmmu + smmuCb(0) + kCbFsr) : 0u;
+                        if ((fsr & kFsrAll) && fsr != lastLoggedFsr) {
+                            lastLoggedFsr = fsr;
+                            sm8845_usbcon_printf(
+                                "\r\n[gpu] CORE SMMU FAULT (live): fsr=0x%x far=0x%x%08x fsynr0=0x%x curSpace=%u\r\n",
+                                fsr, rd32(gSmmu + smmuCb(0) + kCbFar + 4),
+                                rd32(gSmmu + smmuCb(0) + kCbFar), rd32(gSmmu + smmuCb(0) + kCbFsynr0), gCurSpace);
+                            wr32(gSmmu + smmuCb(0) + kCbFsr, fsr);
+                        }
+                        const uint32_t issued = __atomic_load_n(&gLastFence, __ATOMIC_ACQUIRE);
+                        const uint32_t retired = gFenceView ? gFenceView[kFenceOff / 4u] : 0u;
+                        if (issued != retired) {
+                            if (retired == stallFence) {
+                                if (++stallTicks == 5u) {
+                                    const bool gxOnW = (gGpu && gmuReadable()) && ((rdG(GMU_PWR_CLK_STATUS) & 3u) == 0u) && gCoreOob;
+                                    const uint32_t rptrW = gxOnW ? rdG(CP_RB_RPTR) : (gFenceView ? (gFenceView[0] & (kRingWords - 1u)) : 0u);
+                                    const uint32_t wptrW = gxOnW ? rdG(CP_RB_WPTR) : gRingAt;
+                                    const uint32_t rbbmW = gxOnW ? rdG(RBBM_STATUS) : 0u;
+                                    const uint32_t int0W = gxOnW ? rdG(RBBM_INT_0_STATUS) : 0u;
+                                    const uint32_t cpIntW = gxOnW ? rdG(CP_INTERRUPT_STATUS_GLOBAL) : 0u;
+                                    sm8845_usbcon_printf(
+                                        "\r\n[gpu] WATCHDOG STALL >10s: issued=%u retired=%u irqs=%u gx=%u oob=%u rptr=%u wptr=%u rbbm=0x%x int0=0x%x cpInt=0x%x fsr=0x%x curSpace=%u\r\n",
+                                        issued, retired, gIrqCount, gxOnW ? 1u : 0u, gCoreOob ? 1u : 0u,
+                                        rptrW, wptrW, rbbmW, int0W, cpIntW, fsr, gCurSpace);
+                                    if (gxOnW) coreDumpState("watchdog");
+                                }
+                            } else {
+                                stallFence = retired;
+                                stallTicks = 0;
+                            }
+                        } else {
+                            stallTicks = 0;
+                        }
+                    }
+                }
+            }
+            if (ok && mode < 4) {
+                for (unsigned s = 1; s <= 3; ++s) {
+                    IOSleep(1000);
+                    uint32_t unused = 0;
+                    IOLog("OPD2515-GPU: hold %u/3s: init=0x%x hfi=0x%x rpmh=0x%x busy=0x%x pwr=0x%x rscc=0x%x ao=0x%x\n",
+                          s, rdG(GMU_CM3_FW_INIT_RESULT), rdG(GMU_HFI_CTRL_STATUS),
+                          rdG(GPU_GMU_CX_GMU_RPMH_POWER_STATE), rdG(GPU_GMU_AO_GPU_CX_BUSY_STATUS),
+                          rdG(GMU_PWR_CLK_STATUS), rdRscc(GPU_RSCC_RSC_STATUS0_DRV0), rdG(GMU_ALWAYS_ON_COUNTER_L));
+                    (void)hfiReceive(2, ~0u, &unused);
+                    (void)smmuFaulted("hold");
+                }
+            }
+        }
+
+        // Always unwind cleanly in exact reverse order
+        coreDown();
+        if (gmuReadable()) {
+            if (ok && mode >= 3) {
+                (void)gmuShutdownClean();
+            } else if (gGmuStarted || gOobSet) {
+                gmuForceOff();
+            }
+            gxCheck();
+        }
+        if (gHfi) {
+            ml_io_unmap(reinterpret_cast<vm_offset_t>(gHfi), kHfiSize);
+            gHfi = nullptr;
+        }
+        coreSmmuOff();
+        smmuContextOff();
+        powerBack();
+        if (__atomic_load_n(&gGpuAcdQmpOk, __ATOMIC_ACQUIRE) != 0u) {
+            (void)sendAopAcdQmp(false);
+            __atomic_store_n(&gGpuAcdQmpOk, 0u, __ATOMIC_RELEASE);
+        }
+        gmuMemoryFree();
+
+        takeSnapshot(gAfter, true);
+        const uint32_t diffs = compareSnapshots(gFound, gAfter);
+        IOLog("OPD2515-GPU: === Stage 4.%u %s (mode=%u chip_id=0x%08x writes=%u post_diffs=%u) ===\n",
+              mode >= 4 ? 3u : 2u, ok ? "PASSED" : "FAILED", mode, gChipId, gWriteCount, diffs);
+    }
+
+cleanup_maps:
+    if (gLlccAnd) { ml_io_unmap(gLlccAnd, kLlccMapSize); gLlccAnd = 0; }
+    if (gLlccOr)  { ml_io_unmap(gLlccOr,  kLlccMapSize); gLlccOr  = 0; }
+    if (gLlcc0)   { ml_io_unmap(gLlcc0,   kLlccMapSize); gLlcc0   = 0; }
+    if (gCmdDbVa) { ml_io_unmap(gCmdDbVa, kCmdDbSize); gCmdDbVa = 0; gCmdDb = nullptr; }
+    if (gSmmu)    { ml_io_unmap(gSmmu, kSmmuSize); gSmmu = 0; }
+    if (gGpu)     { ml_io_unmap(gGpu, kGpuSize); gGpu = 0; }
+    if (gGcc)     { ml_io_unmap(gGcc, kGccSize); gGcc = 0; }
+    if (gScmLock) { IOLockFree(gScmLock); gScmLock = nullptr; }
+    thread_terminate(current_thread());
+}
+
+
 void gpuStage2Thread(void *arg, wait_result_t) {
     const unsigned mode = static_cast<unsigned>(reinterpret_cast<uintptr_t>(arg));
     IOSleep(5000);
-    (void)runBringUp(mode);
+    if (mode >= 7u) {
+        runPersistentStage4(mode);
+    } else {
+        (void)runBringUp(mode);
+    }
     thread_terminate(current_thread());
 }
 
 }  // namespace
 
 extern "C" {
+extern "C" {
+
+bool opd2515_gpu_agx_up(void) {
+    return __atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) &&
+           __atomic_load_n(&gApertureOk, __ATOMIC_ACQUIRE) &&
+           gFenceView != nullptr;
+}
+
+int opd2515_gpu_space_create(uint32_t *space) {
+    if (!opd2515_gpu_agx_up() || !space || !gSpaceLock || !gSpaces) return -1;
+    IOLockLock(gSpaceLock);
+    int slot = -1;
+    for (uint32_t i = 0; i < kMaxSpaces; ++i) {
+        if (!gSpaces[i].used) { slot = static_cast<int>(i); break; }
+    }
+    if (slot < 0) {
+        IOLockUnlock(gSpaceLock);
+        IOLog("OPD2515-GPU: space_create FULL (%u/%u spaces used)\n", kMaxSpaces, kMaxSpaces);
+        return -1;
+    }
+
+    GpuSpace &s = gSpaces[slot];
+    bzero(&s, sizeof(s));
+    s.l1l2Desc = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task,
+        static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+        5u * kTableBytes, kPhysMask36);
+    if (!s.l1l2Desc || s.l1l2Desc->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+        if (s.l1l2Desc) { s.l1l2Desc->release(); s.l1l2Desc = nullptr; }
+        IOLockUnlock(gSpaceLock);
+        return -1;
+    }
+    const vm_offset_t baseVa = reinterpret_cast<vm_offset_t>(s.l1l2Desc->getBytesNoCopy());
+    bzero(reinterpret_cast<void *>(baseVa), 5u * kTableBytes);
+    IOByteCount segLen = 0;
+    const uint64_t basePa = s.l1l2Desc->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone);
+    if (!basePa || segLen < 5u * kTableBytes || (basePa >> 36) != 0) {
+        s.l1l2Desc->complete(kIODirectionInOut);
+        s.l1l2Desc->release();
+        s.l1l2Desc = nullptr;
+        IOLockUnlock(gSpaceLock);
+        return -1;
+    }
+
+    s.l1 = reinterpret_cast<uint64_t *>(baseVa);
+    s.l1Pa = basePa;
+    // Share kernel 0..2 GiB (ring, SQE, scratch, pwrup, GMU)
+    s.l1[0] = gTables[0][0];
+    s.l1[1] = gTables[0][1];
+    // Pre-populate L1[4..7] -> 4x L2 tables covering GPU VA [4 GiB, 8 GiB)
+    for (unsigned k = 0; k < 4; ++k) {
+        s.l2[k] = reinterpret_cast<uint64_t *>(baseVa + (1u + k) * kTableBytes);
+        s.l2Pa[k] = basePa + (1u + k) * kTableBytes;
+        s.l1[4u + k] = s.l2Pa[k] | kPteValid;
+    }
+    toMemory(baseVa, 5u * kTableBytes);
+
+    s.asid = 2u + static_cast<uint32_t>(slot);
+    s.used = true;
+    (void)cb0TlbInvAsid(s.asid);
+    *space = static_cast<uint32_t>(slot);
+    IOLockUnlock(gSpaceLock);
+    return 0;
+}
+
+void opd2515_gpu_space_destroy(uint32_t space) {
+    if (!gSpaceLock || !gSubmitLock || !gSpaces || space >= kMaxSpaces) return;
+
+    // Ensure the GPU is no longer pointing CB0 TTBR0 at this space before freeing its L1.
+    IOLockLock(gSubmitLock);
+    if (opd2515_gpu_agx_up() && gCurSpace == space && ringRoom(28)) {
+        ringPkt7(kCpSetMarker, 1);
+        ringPush(0x101u);  // IFPC off
+        ringTableSwitch(gTablePa[0], 0);
+        const uint32_t f = __atomic_add_fetch(&gLastFence, 1u, __ATOMIC_ACQ_REL);
+        ringPkt7(kCpEventWrite7, 4);
+        ringPush(kEvCacheClean | kEv7WriteEnabled | kEv7Irq);
+        ringPush(kScratchIova + kFenceOff);
+        ringPush(0);
+        ringPush(f);
+        ringPkt7(kCpSetMarker, 1);
+        ringPush(0x100u);  // IFPC on
+        gCurSpace = kSpaceKernel;
+        ringKick();
+        statPublish();
+        IOLockUnlock(gSubmitLock);
+        (void)opd2515_gpu_wait(f, 500);
+    } else {
+        IOLockUnlock(gSubmitLock);
+    }
+
+    IOLockLock(gSpaceLock);
+    GpuSpace *s = spaceGetLocked(space);
+    if (s) {
+        const uint32_t asid = s->asid;
+        if (opd2515_gpu_agx_up() && smmuReadable()) {
+            (void)cb0TlbInvAsid(asid);
+        }
+        spaceFreeResources(*s);
+    }
+    IOLockUnlock(gSpaceLock);
+}
+
+int gpuAgxMapAttr(uint32_t id, uint64_t va, const uint64_t *pa, uint32_t pages, bool read_only, uint64_t pteAttr) {
+    if (!opd2515_gpu_agx_up() || !gSpaceLock || !pa || pages == 0) return -1;
+    const uint64_t bytes = static_cast<uint64_t>(pages) * 4096ULL;
+    if ((va & 0xfffULL) != 0 || va < kWindowBase || va + bytes > kWindowBase + kWindowSize || va + bytes < va) {
+        return -1;
+    }
+
+    const uint64_t baseAttr = pteAttr | (read_only ? kPteReadOnly : 0ULL) | kPteValid;
+    IOLockLock(gSpaceLock);
+    GpuSpace *s = spaceGetLocked(id);
+    if (!s) {
+        IOLockUnlock(gSpaceLock);
+        return -1;
+    }
+
+    int rc = 0;
+    uint32_t lastL3 = ~0u;
+    bool l2Dirty = false;
+    for (uint32_t i = 0; i < pages; ++i) {
+        const uint64_t curPa = pa[i];
+        if ((curPa & 0xfffULL) != 0 || (curPa >> 36) != 0) {
+            rc = -1;
+            break;
+        }
+        const uint64_t curVa = va + static_cast<uint64_t>(i) * 4096ULL;
+        const uint32_t l3Idx = static_cast<uint32_t>((curVa - kWindowBase) >> 21);
+        const uint32_t pteIdx = static_cast<uint32_t>((curVa >> 12) & 0x1ffu);
+
+        if (!s->l3Va[l3Idx]) {
+            IOBufferMemoryDescriptor *d = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+                kernel_task,
+                static_cast<IOOptionBits>(kIODirectionInOut) | static_cast<IOOptionBits>(kIOMemoryPhysicallyContiguous),
+                kTableBytes, kPhysMask36);
+            if (!d || d->prepare(kIODirectionInOut) != kIOReturnSuccess) {
+                if (d) d->release();
+                rc = -1;
+                break;
+            }
+            IOByteCount segLen = 0;
+            const uint64_t tPa = d->getPhysicalSegment(0, &segLen, kIOMemoryMapperNone);
+            if (!tPa || segLen < kTableBytes || (tPa >> 36) != 0) {
+                d->complete(kIODirectionInOut);
+                d->release();
+                rc = -1;
+                break;
+            }
+            void *tVa = d->getBytesNoCopy();
+            bzero(tVa, kTableBytes);
+            s->l3Descs[l3Idx] = d;
+            s->l3Va[l3Idx] = static_cast<uint64_t *>(tVa);
+            s->l3Pa[l3Idx] = tPa;
+            s->l2[l3Idx >> 9][l3Idx & 0x1ffu] = tPa | kPteValid;
+            l2Dirty = true;
+        }
+        if (lastL3 != ~0u && lastL3 != l3Idx && s->l3Va[lastL3]) {
+            toMemory(reinterpret_cast<vm_offset_t>(s->l3Va[lastL3]), kTableBytes);
+        }
+        s->l3Va[l3Idx][pteIdx] = (curPa & kPteAddrMask) | baseAttr;
+        lastL3 = l3Idx;
+    }
+    if (lastL3 != ~0u && s->l3Va[lastL3]) {
+        toMemory(reinterpret_cast<vm_offset_t>(s->l3Va[lastL3]), kTableBytes);
+    }
+    if (l2Dirty) {
+        toMemory(reinterpret_cast<vm_offset_t>(s->l1), 5u * kTableBytes);
+    }
+    IOLockUnlock(gSpaceLock);
+
+    if (rc != 0) {
+        (void)opd2515_gpu_unmap(id, va, bytes);
+    }
+    return rc;
+}
+
+int opd2515_gpu_agx_map_cc(uint32_t id, uint64_t va, const uint64_t *pa, uint32_t pages, bool read_only, bool cached) {
+    return gpuAgxMapAttr(id, va, pa, pages, read_only, cached ? kPteCoreWb : kPteCore);
+}
+
+int opd2515_gpu_agx_map(uint32_t id, uint64_t va, const uint64_t *pa, uint32_t pages, bool read_only) {
+    return opd2515_gpu_agx_map_cc(id, va, pa, pages, read_only, false);
+}
+
+uint32_t opd2515_gpu_agx_cc(void) {
+    return __atomic_load_n(&gCcLive, __ATOMIC_ACQUIRE);
+}
+
+int opd2515_gpu_unmap(uint32_t space, uint64_t gpuva, uint64_t size) {
+    if (!gSpaceLock || size == 0 || (gpuva & 0xfffULL) != 0 || (size & 0xfffULL) != 0) return -1;
+    if (gpuva < kWindowBase || gpuva + size > kWindowBase + kWindowSize || gpuva + size < gpuva) return -1;
+
+    IOLockLock(gSpaceLock);
+    GpuSpace *s = spaceGetLocked(space);
+    if (!s) {
+        IOLockUnlock(gSpaceLock);
+        return -1;
+    }
+
+    const uint32_t pages = static_cast<uint32_t>(size >> 12);
+    uint32_t lastL3 = ~0u;
+    bool clearedAny = false;
+    for (uint32_t i = 0; i < pages; ++i) {
+        const uint64_t curVa = gpuva + static_cast<uint64_t>(i) * 4096ULL;
+        const uint32_t l3Idx = static_cast<uint32_t>((curVa - kWindowBase) >> 21);
+        const uint32_t pteIdx = static_cast<uint32_t>((curVa >> 12) & 0x1ffu);
+        if (!s->l3Va[l3Idx]) continue;
+        if (lastL3 != ~0u && lastL3 != l3Idx && s->l3Va[lastL3]) {
+            toMemory(reinterpret_cast<vm_offset_t>(s->l3Va[lastL3]), kTableBytes);
+        }
+        if (s->l3Va[l3Idx][pteIdx] != 0) {
+            s->l3Va[l3Idx][pteIdx] = 0;
+            clearedAny = true;
+        }
+        lastL3 = l3Idx;
+    }
+    if (lastL3 != ~0u && s->l3Va[lastL3]) {
+        toMemory(reinterpret_cast<vm_offset_t>(s->l3Va[lastL3]), kTableBytes);
+    }
+
+    if (clearedAny && opd2515_gpu_agx_up() && smmuReadable()) {
+        if (pages <= 64u) {
+            for (uint32_t i = 0; i < pages; ++i) {
+                (void)cb0TlbInvPageAsidNoSync(gpuva + static_cast<uint64_t>(i) * 4096ULL, s->asid);
+            }
+            (void)cb0TlbSync();
+        } else {
+            (void)cb0TlbInvAsid(s->asid);
+        }
+    }
+    IOLockUnlock(gSpaceLock);
+    return 0;
+}
+
+int opd2515_gpu_agx_submit(uint32_t id, const uint64_t *ib, const uint32_t *dwords, uint32_t n, uint32_t *fence) {
+    if (!opd2515_gpu_agx_up() || !gSubmitLock || !gSpaceLock || !ib || !dwords || !fence || n == 0 || n > 128u) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < n; ++i) {
+        if (dwords[i] == 0 || dwords[i] > 0xfffffu) return -1;
+    }
+
+    IOLockLock(gSpaceLock);
+    GpuSpace *s = spaceGetLocked(id);
+    const uint64_t ttbrPa = s ? s->l1Pa : 0ULL;
+    const uint32_t asid = s ? s->asid : 0u;
+    IOLockUnlock(gSpaceLock);
+    if (!ttbrPa) return -1;
+
+    const uint32_t need = 16u + 4u * n + 5u + 40u;
+    IOLockLock(gSubmitLock);
+    if (!opd2515_gpu_agx_up()) {
+        IOLockUnlock(gSubmitLock);
+        return -1;
+    }
+    const bool fastIfpc = (__atomic_load_n(&gGpuIfpcOn, __ATOMIC_ACQUIRE) != 0u &&
+                           __atomic_load_n(&gGpuIfpcFast, __ATOMIC_ACQUIRE) != 0u);
+    if (!fastIfpc) {
+        if (!coreEnsureOobLocked()) {
+            IOLockUnlock(gSubmitLock);
+            return -1;
+        }
+    } else if (__atomic_load_n(&gGpuMinbwActive, __ATOMIC_ACQUIRE) != 0u) {
+        uint32_t opp = __atomic_load_n(&gIfpcSavedOpp, __ATOMIC_ACQUIRE);
+        if (opp < 1u) opp = 1u;
+        if (opp >= gNumGpu) opp = gFixedGpuOpp;
+        if (gpuVoteOpp(opp, true, false)) {
+            gDcvs.curOpp = opp;
+            gDcvs.idleMs = 0ULL;
+            gDcvs.downStreak = 0u;
+        }
+    }
+    if (!ringRoom(need)) {
+        IOLockUnlock(gSubmitLock);
+        return -2;  // kIOReturnBusy: ring full, Turnip retries cleanly
+    }
+
+    // Full A8XX Turnip submission form: BR/BV sync, per-process TTBR0 switch, IFPC markers,
+    // CCU depth/color invalidate, BV fence + BR wait_timestamp, main EV7_IRQ fence.
+    ringPkt7(kCpThreadControl, 1);
+    ringPush(kThreadSync | kThreadBr);
+    if (id != gCurSpace) {
+        ringTableSwitch(ttbrPa, asid);
+        gCurSpace = id;
+    }
+    ringPkt7(kCpThreadControl, 1);
+    ringPush(kThreadBoth);
+    ringPkt7(kCpSetMarker, 1);
+    ringPush(0x101u);  // IFPC off
+
+    for (uint32_t i = 0; i < n; ++i) {
+        ringPkt7(kCpIndirectBuffer, 3);
+        ringPush(static_cast<uint32_t>(ib[i]));
+        ringPush(static_cast<uint32_t>(ib[i] >> 32));
+        ringPush(dwords[i] & 0xfffffu);
+    }
+
+    const uint32_t f = __atomic_add_fetch(&gLastFence, 1u, __ATOMIC_ACQ_REL);
+    ringPkt7(kCpThreadControl, 1);
+    ringPush(kThreadBr);
+    ringPkt7(kCpEventWrite7, 1);
+    ringPush(kEvCcuInvalidateDepth);
+    ringPkt7(kCpEventWrite7, 1);
+    ringPush(kEvCcuInvalidateColor);
+    ringPkt7(kCpThreadControl, 1);
+    ringPush(kThreadBv);
+    ringPkt7(kCpEventWrite7, 4);
+    ringPush(kEvCacheClean | kEv7WriteEnabled);
+    ringPush(kScratchIova + kBvFenceOff);
+    ringPush(0);
+    ringPush(f);
+    ringPkt7(kCpThreadControl, 1);
+    ringPush(kThreadBr);
+    ringPkt7(kCpWaitTimestamp, 4);
+    ringPush(0);
+    ringPush(kScratchIova + kBvFenceOff);
+    ringPush(0);
+    ringPush(f);
+    ringPkt7(kCpEventWrite7, 4);
+    ringPush(kEvCacheClean | kEv7WriteEnabled | kEv7Irq);
+    ringPush(kScratchIova + kFenceOff);
+    ringPush(0);
+    ringPush(f);
+    ringPkt7(kCpThreadControl, 1);
+    ringPush(kThreadBoth);
+    ringPkt7(kCpSetMarker, 1);
+    ringPush(0x100u);  // IFPC on
+
+    ringKick();
+    statPublish();
+    IOLockUnlock(gSubmitLock);
+    // Only wake DCVS immediately if legacy sub-OPP-5 wakeup mode is explicitly requested.
+    if (__atomic_load_n(&gGpuDcvsOn, __ATOMIC_ACQUIRE) != 0u &&
+        __atomic_load_n(&gGpuDcvsWakeLow, __ATOMIC_ACQUIRE) != 0u &&
+        __atomic_load_n(&gCurGpuOpp, __ATOMIC_RELAXED) < gFixedGpuOpp) {
+        thread_wakeup(reinterpret_cast<event_t>(&gGpuDcvsEvt));
+    }
+    *fence = f;
+    return 0;
+}
+
+void opd2515_gpu_register_display_wake(void (*cb)(void *ctx), void *ctx) {
+    if (!cb) {
+        __atomic_store_n(&gDisplayWatch.armed, 0u, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&gDisplayWatch.cb, static_cast<void (*)(void *)>(nullptr), __ATOMIC_SEQ_CST);
+        while (__atomic_load_n(&gDisplayWatch.inFlight, __ATOMIC_SEQ_CST) != 0u) {}
+        __atomic_store_n(&gDisplayWatch.ctx, static_cast<void *>(nullptr), __ATOMIC_RELEASE);
+        return;
+    }
+    __atomic_store_n(&gDisplayWatch.armed, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gDisplayWatch.ctx, ctx, __ATOMIC_RELEASE);
+    __atomic_store_n(&gDisplayWatch.cb, cb, __ATOMIC_RELEASE);
+}
+
+void opd2515_gpu_disarm_display_watch(void) {
+    __atomic_store_n(&gDisplayWatch.armed, 0u, __ATOMIC_RELEASE);
+}
+
+void opd2515_gpu_arm_display_watch(uint32_t r0Target, uint32_t r1Target, uint32_t globalTarget, bool useSurface) {
+    (void)r0Target;
+    (void)r1Target;
+    (void)useSurface;
+    __atomic_store_n(&gDisplayWatch.armed, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&gDisplayWatch.target, globalTarget, __ATOMIC_RELEASE);
+    __atomic_store_n(&gDisplayWatch.armed, 1u, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    // Dekker re-check: if GPU already retired before arm completed, fire immediately (zero lost-wakeup).
+    checkDisplayWatchRetired();
+}
+
+bool opd2515_gpu_agx_done(uint32_t fence) {
+    const volatile uint32_t *fv = gFenceView;
+    return __atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) && fv != nullptr &&
+           static_cast<int32_t>(fv[kFenceOff / 4u] - fence) >= 0;
+}
+
+int opd2515_gpu_wait(uint32_t fence, uint32_t ms) {
+    uint64_t deadline = 0;
+    clock_interval_to_deadline(ms, NSEC_PER_MSEC, &deadline);
+    for (;;) {
+        const volatile uint32_t *fv = gFenceView;
+        if (!__atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) || !fv) return -1;
+        if (static_cast<int32_t>(fv[kFenceOff / 4u] - fence) >= 0) {
+            statPublish();
+            return 0;
+        }
+        if (mach_absolute_time() > deadline) return -1;
+        assert_wait_timeout(reinterpret_cast<event_t>(&gFenceEvent), THREAD_UNINT, 10, NSEC_PER_MSEC);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        // Re-check after assert_wait_timeout to eliminate 10 ms lost-wakeup race with SPI 300 gpuIrqHandler.
+        if (static_cast<int32_t>(fv[kFenceOff / 4u] - fence) >= 0) {
+            (void)clear_wait(current_thread(), THREAD_AWAKENED);
+            statPublish();
+            return 0;
+        }
+        (void)thread_block(THREAD_CONTINUE_NULL);
+    }
+}
+
+uint64_t opd2515_gpu_agx_ticks(void) {
+    if (!__atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) || !gmuReadable()) return 0;
+    uint32_t hi = 0, lo = 0;
+    do {
+        hi = rdG(GMU_ALWAYS_ON_COUNTER_H);
+        lo = rdG(GMU_ALWAYS_ON_COUNTER_L);
+    } while (hi != rdG(GMU_ALWAYS_ON_COUNTER_H));
+    return (static_cast<uint64_t>(hi) << 32) | lo;
+}
+
+void opd2515_gpu_agx_facts(uint32_t *chip, uint32_t *gmem_bytes, uint64_t *gmem_base,
+                           uint64_t *trap, uint64_t *va_start, uint64_t *va_size) {
+    if (chip) *chip = gChipId;
+    if (gmem_bytes) *gmem_bytes = kGmemBytesA829;
+    if (gmem_base) *gmem_base = kGmemRangeMin;
+    if (trap) *trap = kUcheTrapBase;
+    if (va_start) *va_start = kWindowBase;
+    if (va_size) *va_size = kWindowSize;
+}
+
+void opd2515_gpu_agx_status(uint32_t *lost, uint32_t *back, uint32_t *issued, uint32_t *retired) {
+    const volatile uint32_t *fv = gFenceView;
+    if (lost) *lost = __atomic_load_n(&gRestartLost, __ATOMIC_ACQUIRE);
+    if (back) *back = __atomic_load_n(&gRestartDone, __ATOMIC_ACQUIRE);
+    if (issued) *issued = __atomic_load_n(&gLastFence, __ATOMIC_ACQUIRE);
+    if (retired) *retired = (__atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) && fv) ? fv[kFenceOff / 4u] : 0u;
+}
+
+void opd2515_gpu_agx_stat(void *line) {
+    if (!line) return;
+    SharedStatLine *p = static_cast<SharedStatLine *>(line);
+    p->magic = 0x41445253u;  // 'ADRS'
+    p->version = 1u;
+    __atomic_store_n(&gStatLine, p, __ATOMIC_RELEASE);
+    statPublish();
+}
+
+
+__attribute__((weak, visibility("hidden"))) bool opd2515_agx_publish(const char *why) { (void)why; IOLog("OPD2515-GPU: accelerator not linked (publish skipped)\n"); return false; }
+__attribute__((weak, visibility("hidden"))) void opd2515_agx_withdraw(const char *why) { (void)why; }
 __attribute__((weak, visibility("hidden"))) void sm8845_usbcon_printf(const char *, ...) {}
 __attribute__((weak, visibility("hidden"))) void sm8845_usbcon_register_cmd(int (*)(const char *)) {}
 __attribute__((weak, visibility("hidden"))) int opd2515_qmp_send(const char *) { return -1; }
