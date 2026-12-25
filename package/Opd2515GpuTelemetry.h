@@ -55,5 +55,18 @@ enum {
     kOpdGpuTelemetrySmmuCb0Sctlr,
     kOpdGpuTelemetrySmmuCb0Fsr,
     kOpdGpuTelemetrySmmuCb0Far,
+    kOpdGpuTelemetryStage,
+    kOpdGpuTelemetryWrites,
+    kOpdGpuTelemetryChipId,
+    kOpdGpuTelemetryFwVersion,
+    kOpdGpuTelemetryPostDiffs,
+    kOpdGpuTelemetryErrorStage,
+    kOpdGpuTelemetryTzResult,
+    kOpdGpuTelemetrySlices,
+    kOpdGpuTelemetryRbbmStatus,
+    kOpdGpuTelemetryRbbmStatus1,
+    kOpdGpuTelemetryGxInt0,
+    kOpdGpuTelemetrySqeCntl,
+    kOpdGpuTelemetryRbBase,
     kOpdGpuTelemetryCount
 };

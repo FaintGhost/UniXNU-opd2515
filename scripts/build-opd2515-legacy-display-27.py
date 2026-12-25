@@ -480,7 +480,8 @@ if DPU_LINK:
     compile_cpp(dpu_source, OUT / 'Opd2515DpuProbe.o')
 gpu_source = KITS / 'Opd2515GpuProbe.cpp'
 if GPU_LINK:
-    compile_cpp(gpu_source, OUT / 'Opd2515GpuProbe.o')
+    compile_cpp(gpu_source, OUT / 'Opd2515GpuProbe.o',
+                ['-Wno-unused-const-variable', '-Wno-unused-function', '-Wno-unused-variable'])
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeKeyStoreEvents'], text=True), end='')
 keyevents = ROOT / 'build/apple-key-store-state'
 keyevents_late = keyevents / 'NativeKeyStoreEvents.late.o'
@@ -527,6 +528,7 @@ sources = [
     KITS / 'Opd2515FrameContent.h',
     KITS / 'Opd2515GpuTelemetry.h',
     KITS / 'Opd2515Gen8Regs.h',
+    KITS / 'Opd2515PowerProto.h',
     gpu_source,
 ]
 
