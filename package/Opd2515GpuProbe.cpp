@@ -76,14 +76,13 @@ void     opd2515_agx_set_rt_nc(uint32_t on);
 uint32_t opd2515_agx_get_rt_nc(void);
 int      gpuAgxMapAttr(uint32_t id, uint64_t va, const uint64_t *pa, uint32_t pages, bool read_only, uint64_t pteAttr);
 
-// Fixed-size placeholders: packed locally from inputs/gpu-firmware by tools/inject_gpu_firmware.py.
-// Proprietary bytes never enter Git or CI; without local injection fwCheck refuses before any write.
-__attribute__((used, section("__DATA_CONST,__opd_fw")))
-const uint8_t opd2515_gmu_fw_image[111686] = { 0x47 };
-__attribute__((used, section("__DATA_CONST,__opd_fw")))
-const uint8_t opd2515_sqe_fw_image[122452] = { 0x53 };
-__attribute__((used, section("__DATA_CONST,__opd_fw")))
-const uint8_t opd2515_zap_fw_image[12088] = { 0x5a };
+// Fixed-size placeholders come from Opd2515GpuFw.S and are packed locally from
+// inputs/gpu-firmware by tools/inject_gpu_firmware.py. Keeping the definitions in
+// assembly prevents the compiler from constant-folding the placeholder bytes.
+extern "C" {
+extern const uint8_t opd2515_gmu_fw_image[111686];
+extern const uint8_t opd2515_sqe_fw_image[122452];
+extern const uint8_t opd2515_zap_fw_image[12088];
 }
 static constexpr uint64_t kGmuFwSize = 111686;
 static constexpr uint64_t kSqeFwSize = 122452;
@@ -861,6 +860,7 @@ uint32_t gFwVersion = 0;
 
 bool fwCheck() {
     if (opd2515_gmu_fw_image[0] == 0x47 && opd2515_gmu_fw_image[1] == 0 && opd2515_gmu_fw_image[111685] == 0) {
+        setGpuTelemetry(kOpdGpuTelemetryTzResult, 0x11111111u);
         IOLog("OPD2515-GPU: gen80900_gmu.bin placeholder (not injected); GPU stays off\n");
         return false;
     }
@@ -878,6 +878,7 @@ bool fwCheck() {
         FwBlock b = {};
         memcpy(&b, opd2515_gmu_fw_image + at, sizeof(b));
         if (at + sizeof(b) + b.size > kGmuFwSize) {
+            setGpuTelemetry(kOpdGpuTelemetryTzResult, 0x22220000u | (blocks & 0xffffu));
             IOLog("OPD2515-GPU: gen80900_gmu.bin truncated at block %u\n", blocks);
             return false;
         }
@@ -897,6 +898,7 @@ bool fwCheck() {
         ++blocks;
         at += sizeof(b) + b.size;
     }
+    setGpuTelemetry(kOpdGpuTelemetryTzResult, (itcm << 16) | (dataBlocks << 8) | (blocks & 0xffu));
     IOLog("OPD2515-GPU: gen80900_gmu.bin OK: %u blocks (%u data: ITCM=%u DTCM=%u MEM=%u), ver=0x%08x (%u.%u.%u)\n",
           blocks, dataBlocks, itcm, dtcm, mem, gFwVersion,
           gFwVersion >> 28, (gFwVersion >> 16) & 0xfffu, gFwVersion & 0xffffu);

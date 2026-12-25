@@ -1048,9 +1048,9 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              t[kOpdGpuTelemetrySmmuSmr5], t[kOpdGpuTelemetrySmmuS2cr5],
              t[kOpdGpuTelemetrySmmuCb0Sctlr], t[kOpdGpuTelemetrySmmuCb0Fsr], t[kOpdGpuTelemetrySmmuCb0Far]);
     at = put(out, at, cap, row, sizeof row);
-    snprintf(row, sizeof row, "[opd gpu4] stage=%u writes=%u chip=%08x fw=%08x diffs=%u err=%u slices=%u gx=%08x gxclk=%08x rbbm=%08x/%08x int0=%08x sqe=%08x rb=%08x",
+    snprintf(row, sizeof row, "[opd gpu4] stage=%u writes=%u chip=%08x fw=%08x diffs=%u err=%u tz=%08x slices=%u gx=%08x gxclk=%08x rbbm=%08x/%08x int0=%08x sqe=%08x rb=%08x",
              t[kOpdGpuTelemetryStage], t[kOpdGpuTelemetryWrites], t[kOpdGpuTelemetryChipId], t[kOpdGpuTelemetryFwVersion],
-             t[kOpdGpuTelemetryPostDiffs], t[kOpdGpuTelemetryErrorStage], t[kOpdGpuTelemetrySlices],
+             t[kOpdGpuTelemetryPostDiffs], t[kOpdGpuTelemetryErrorStage], t[kOpdGpuTelemetryTzResult], t[kOpdGpuTelemetrySlices],
              t[kOpdGpuTelemetryGxGdscr], t[kOpdGpuTelemetryCxGfxPwrClk],
              t[kOpdGpuTelemetryRbbmStatus], t[kOpdGpuTelemetryRbbmStatus1], t[kOpdGpuTelemetryGxInt0],
              t[kOpdGpuTelemetrySqeCntl], t[kOpdGpuTelemetryRbBase]);
