@@ -249,9 +249,11 @@ findings = [
   "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000; UEFI, DarwinBoot, panic_screen, and XNU scrolling framebuffer text console are already verified on hardware.",
   "Passing offline-mobile-graphics-client=1 on iPadOS 27 (24A446) panicked inside offline-component-load-probes.patch with `wrong externalMethod for IOUserClient2022 @IOUserClient.cpp:6640`. Removing offline-mobile-graphics-client=1 while keeping offline-mobile-graphics-load=1 + offline-legacy-register=1 resolved the panic and allowed IOMobileFramebufferLegacy::start() to register and create the 1680x2520 default surface (`opd2515-fb: default surface ... status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`).",
   "The new Opd2515DisplayProto.h and gated Opd2515DpuProbe.cpp carry the verified BOE XN254 DSI packet builder and an opt-in MDSS/DSI0/Display-SMMU survey. `opd-dpu=1` is read-only. `opd-dpu=2 opd-dpu-fps=120` enables the DSI refresh sequence. The default board arguments remain GOP/PAC-only.",
+  "The DPU object must remain outside the default force-loaded LegacyDisplay archive. Removing it exposed a C/C++ linkage mismatch for opd_input_start, which also dropped the input and Goodix objects and caused the disk2s1 mounting failure. Declaring opd_input_start as extern C restored the input object while keeping DPU symbols absent. CI run 51729224697 and hardware image fe88332741876442d167bc5716cf5dddbe76d16d2adfc0bb881d75eacbdc5763 verified the corrected no-DPU GOP/PAC/input control."
 ]
 completion = [
   "UEFI/DarwinBoot and XNU panic screen render cleanly on the 1680x2520 framebuffer, followed by GopFramebuffer scanout and backlight control.",
+  "The corrected no-DPU control boots through disk2s1 mounting, accepts unlock and Home gestures, and preserves touch/input delivery."
 ]
 limits = [
   "Both graphical tests show SpringBoard requesting display off after six seconds of inactivity. UI processes survive blanking. Wake, touch and panel backlight control remain unverified.",
