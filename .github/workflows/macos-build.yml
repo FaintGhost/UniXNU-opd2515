@@ -15,7 +15,7 @@ on:
       core_ref:
         description: "UniXNU/UniXNU branch or commit SHA"
         type: string
-        default: "4a9aab78c1f42c1819ad8e994da7743e4ad1e14a"
+        default: "ccd2dc1b4e25d518e007812f39ce375164c8cebe"
       soc_repository:
         description: "Shared SM8845 SoC repo (owner/name)"
         type: string
