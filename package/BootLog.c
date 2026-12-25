@@ -16,6 +16,7 @@
 #include "BootLatencyFiles.h"
 #include "BootTime.h"
 #include "Opd2515DpuTelemetry.h"
+#include "Opd2515GpuTelemetry.h"
 #include "Opd2515FrameContent.h"
 #include <kern/thread.h>
 #include <kern/clock.h>
@@ -269,6 +270,7 @@ extern volatile uint32_t native_dpu_pipes[54] __attribute__((weak_import));
 extern volatile uint32_t native_dpu_more[40] __attribute__((weak_import));
 extern volatile uint32_t native_ufs_dpu_smmu[24] __attribute__((weak_import));
 extern volatile uint32_t opd2515_dpu_telemetry[kOpdDpuTelemetryCount] __attribute__((weak_import));
+extern volatile uint32_t opd2515_gpu_telemetry[kOpdGpuTelemetryCount] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_content_count __attribute__((weak_import));
 extern volatile uint32_t native_legacy_content[kOpdContentRing][kOpdContentFields] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_content_colors[kOpdContentRing][4] __attribute__((weak_import));
@@ -1017,6 +1019,34 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              t[kOpdDpuTelemetryRequestedHz], t[kOpdDpuTelemetryMeasuredHz], t[kOpdDpuTelemetryFpsCurrent],
              t[kOpdDpuTelemetryFrameDelta], t[kOpdDpuTelemetryIntf1Frames],
              t[kOpdDpuTelemetryPacketsOk], t[kOpdDpuTelemetryPacketsFailed], t[kOpdDpuTelemetryErrorStage]);
+    at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_gpu_on && &opd2515_gpu_telemetry && opd2515_gpu_telemetry[kOpdGpuTelemetryProbe]) {
+    const volatile uint32_t *t = opd2515_gpu_telemetry;
+    char row[420];
+    snprintf(row, sizeof row, "[opd gpu] probe=%x rd=%x gcc=%08x/%08x/%08x pll=%08x/%08x/%08x/%08x/%08x cx=%08x/%08x clk=%08x/%08x/%08x/%08x/%08x",
+             t[kOpdGpuTelemetryProbe], t[kOpdGpuTelemetryReadable],
+             t[kOpdGpuTelemetryGccGpll0], t[kOpdGpuTelemetryGccCfgAhb], t[kOpdGpuTelemetryGccGemnoc],
+             t[kOpdGpuTelemetryPll0Mode], t[kOpdGpuTelemetryPll0State], t[kOpdGpuTelemetryPll0L],
+             t[kOpdGpuTelemetryPll0Alpha], t[kOpdGpuTelemetryPll0UserCtl],
+             t[kOpdGpuTelemetryCxGdscr], t[kOpdGpuTelemetryCxHwCtrl],
+             t[kOpdGpuTelemetryCbcrAhb], t[kOpdGpuTelemetryCbcrCxGmu], t[kOpdGpuTelemetryCbcrHubCx],
+             t[kOpdGpuTelemetryCbcrMemnoc], t[kOpdGpuTelemetryCbcrSmmu]);
+    at = put(out, at, cap, row, sizeof row);
+    snprintf(row, sizeof row, "[opd gpu2] clk=%08x/%08x/%08x/%08x/%08x/%08x gmu=%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x/%08x",
+             t[kOpdGpuTelemetryCbcrGxGmu], t[kOpdGpuTelemetryCbcrCxo], t[kOpdGpuTelemetryCbcrHubAon],
+             t[kOpdGpuTelemetryCbcrRsccHubAon], t[kOpdGpuTelemetryCbcrRsccXoAon], t[kOpdGpuTelemetryCbcrCxoAon],
+             t[kOpdGpuTelemetryGmuReset], t[kOpdGpuTelemetryGmuFwVersion], t[kOpdGpuTelemetryGmuInitResult],
+             t[kOpdGpuTelemetryGmuHfiStatus], t[kOpdGpuTelemetryGmuPwrStatus], t[kOpdGpuTelemetryGmuRpmhPower],
+             t[kOpdGpuTelemetryGmuCxBusy], t[kOpdGpuTelemetryGmuGeneral8], t[kOpdGpuTelemetryGmuGeneral9], t[kOpdGpuTelemetryGmuGeneral10]);
+    at = put(out, at, cap, row, sizeof row);
+    snprintf(row, sizeof row, "[opd gpu3] rscc=%08x/%08x cx=%08x/%08x/%08x/%08x gx=%08x/%08x smmu=%08x/%08x/%08x/%08x/%08x smr5=%08x/%08x cb0=%08x/%08x/%08x",
+             t[kOpdGpuTelemetryRsccStatus0], t[kOpdGpuTelemetryRsccSeqBusy],
+             t[kOpdGpuTelemetryCxSwFuse], t[kOpdGpuTelemetryCxSliceEnable], t[kOpdGpuTelemetryCxTcmRet], t[kOpdGpuTelemetryCxGfxPwrClk],
+             t[kOpdGpuTelemetryGxGdscr], t[kOpdGpuTelemetryGxGdscrCfg],
+             t[kOpdGpuTelemetrySmmuScr0], t[kOpdGpuTelemetrySmmuIdr0], t[kOpdGpuTelemetrySmmuIdr1], t[kOpdGpuTelemetrySmmuIdr2], t[kOpdGpuTelemetrySmmuGfsr],
+             t[kOpdGpuTelemetrySmmuSmr5], t[kOpdGpuTelemetrySmmuS2cr5],
+             t[kOpdGpuTelemetrySmmuCb0Sctlr], t[kOpdGpuTelemetrySmmuCb0Fsr], t[kOpdGpuTelemetrySmmuCb0Far]);
     at = put(out, at, cap, row, sizeof row);
   }
   if (log_display_on && &native_legacy_content_count && native_legacy_content_count) {

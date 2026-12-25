@@ -37,6 +37,10 @@ on:
         description: "Link the opt-in OPD2515 DPU probe object"
         type: boolean
         default: false
+      link_gpu:
+        description: "Link the opt-in OPD2515 GPU read-only survey object"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +59,7 @@ jobs:
       GITHUB_TOKEN: ${{ github.token }}
       UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
       OPD2515_LINK_DPU: ${{ inputs.link_dpu && '1' || '0' }}
+      OPD2515_LINK_GPU: ${{ inputs.link_gpu && '1' || '0' }}
     steps:
       - name: Check out device repository
         uses: actions/checkout@v4

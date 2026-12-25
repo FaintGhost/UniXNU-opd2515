@@ -16,6 +16,7 @@ from kernel_target import ARCH, IOS_VERSION, TRIPLE, check_object
 
 BUILD = os.environ.get('UNIXNU_IPSW_BUILD') or '24A446'
 DPU_LINK = os.environ.get('OPD2515_LINK_DPU') == '1'
+GPU_LINK = os.environ.get('OPD2515_LINK_GPU') == '1'
 MACOS = os.environ.get('UNIXNU_XNU_TARGET') == 'macosx'
 if ARCH != 'arm64e' or IOS_VERSION.split('.')[0] != '27' or BUILD != '24A446' or MACOS:
     raise SystemExit('build-opd2515-legacy-display-27.py supports arm64e iPadOS 27 (24A446).')
@@ -373,6 +374,8 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 
 source = KITS / 'LegacyDisplayProbe.cpp'
 source_extra = ['-DOPD2515_LINK_DPU=1'] if DPU_LINK else []
+if GPU_LINK:
+    source_extra.append('-DOPD2515_LINK_GPU=1')
 compile_cpp(source, OUT / 'LegacyDisplayProbe.o', source_extra)
 
 support = OUT / 'LegacyDisplaySupport27.cpp'
@@ -475,6 +478,9 @@ compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
 dpu_source = KITS / 'Opd2515DpuProbe.cpp'
 if DPU_LINK:
     compile_cpp(dpu_source, OUT / 'Opd2515DpuProbe.o')
+gpu_source = KITS / 'Opd2515GpuProbe.cpp'
+if GPU_LINK:
+    compile_cpp(gpu_source, OUT / 'Opd2515GpuProbe.o')
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeKeyStoreEvents'], text=True), end='')
 keyevents = ROOT / 'build/apple-key-store-state'
 keyevents_late = keyevents / 'NativeKeyStoreEvents.late.o'
@@ -494,6 +500,8 @@ archive_members = [late, OUT / 'original-bindings.o', OUT / 'original-addresses.
                    OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o']
 if DPU_LINK:
     archive_members.append(OUT / 'Opd2515DpuProbe.o')
+if GPU_LINK:
+    archive_members.append(OUT / 'Opd2515GpuProbe.o')
 run(['xcrun', 'ar', 'rcs', archive, *archive_members])
 
 sources = [
@@ -517,6 +525,9 @@ sources = [
     KITS / 'Opd2515DisplayProto.h',
     KITS / 'Opd2515DpuTelemetry.h',
     KITS / 'Opd2515FrameContent.h',
+    KITS / 'Opd2515GpuTelemetry.h',
+    KITS / 'Opd2515Gen8Regs.h',
+    gpu_source,
 ]
 
 (OUT / 'build-report.json').write_text(json.dumps(dict(
