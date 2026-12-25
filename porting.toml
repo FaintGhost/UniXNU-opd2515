@@ -75,6 +75,7 @@ findings = [
   "BDS Fastboot (serial 0000000000000000) executes UniXNU.efi directly. Lowering the BootRamDisk descriptor scan minimum to 1 MiB hit a Gunyah/TZ-protected low descriptor and tripped Qualcomm 900E; keeping the scan threshold at >= 208 MiB cleanly matched the 208 MiB fastboot buffer.",
   "Always enter a fresh BDS Fastboot session before sending a 208 MiB image; reusing a long-idle BDS session after a prior 208 MiB boot dropped USB mid-transfer into 900E.",
   "With 208 MiB boot-ipados27.img, UniXNU v0.1.0 mounted the FAT payload, loaded DarwinBoot.efi (`drivers 1 loaded / 0 failed`), validated kernel.macho (95.7 MB) + ADT + v2 TrustCache, exited boot services at CurrentEL 1 (pa=0x9C0004000, owned=0x180000000, video=0xFC800000 1680x2520), and handed off cleanly to XNU.",
+  "The display archive now includes the gated OPD2515 DPU/DSI protocol source. It is linked into the kernel artifact but performs no MMIO access unless `opd-dpu=1` or `opd-dpu=2` is present.",
 ]
 completion = [
   "BDS executes UniXNU.efi, mounts the FAT payload ramdisk, loads DarwinBoot.efi, validates trust cache, and hands off to XNU.",
@@ -230,7 +231,7 @@ evidence = [
 id = "display"
 status = "implemented"
 components = ["GopFramebuffer"]
-paths = ["dts/opd2515.dts", "board.toml", "package/LegacyDisplayProbe.cpp", "scripts/build-opd2515-legacy-display-27.py", "scripts/legacy-display-24A446.json", "docs/evidence/live-hardware-inventory.txt"]
+paths = ["dts/opd2515.dts", "board.toml", "package/LegacyDisplayProbe.cpp", "package/Opd2515DisplayProto.h", "package/Opd2515DpuProbe.cpp", "scripts/build-opd2515-legacy-display-27.py", "scripts/legacy-display-24A446.json", "docs/evidence/live-hardware-inventory.txt"]
 inputs = [
   "BOE XN254_P_D_A0040 DSC command-mode panel (1680x2520, 420 dpi).",
   "cont_splash_region framebuffer at 0xFC800000 + 0x2B00000 (32 bpp, 6720-byte stride); MDSS MDP @ 0x9800000, DSI ctrl0 @ 0x9ac0000, ctrl1 @ 0x9ac3000.",
@@ -247,6 +248,7 @@ findings = [
   "The phase 4 driver and XNU video console use write combining for the same reserved DRAM. The board no longer forces the text screen after acquisition.",
   "Live bootargs and FDT confirm BOE XN254_P_D_A0040 DSC command-mode panel with continuous splash at 0xFC800000; UEFI, DarwinBoot, panic_screen, and XNU scrolling framebuffer text console are already verified on hardware.",
   "Passing offline-mobile-graphics-client=1 on iPadOS 27 (24A446) panicked inside offline-component-load-probes.patch with `wrong externalMethod for IOUserClient2022 @IOUserClient.cpp:6640`. Removing offline-mobile-graphics-client=1 while keeping offline-mobile-graphics-load=1 + offline-legacy-register=1 resolved the panic and allowed IOMobileFramebufferLegacy::start() to register and create the 1680x2520 default surface (`opd2515-fb: default surface ... status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`).",
+  "The new Opd2515DisplayProto.h and gated Opd2515DpuProbe.cpp carry the verified BOE XN254 DSI packet builder and an opt-in MDSS/DSI0/Display-SMMU survey. `opd-dpu=1` is read-only. `opd-dpu=2 opd-dpu-fps=120` enables the DSI refresh sequence. The default board arguments remain GOP/PAC-only.",
 ]
 completion = [
   "UEFI/DarwinBoot and XNU panic screen render cleanly on the 1680x2520 framebuffer, followed by GopFramebuffer scanout and backlight control.",
@@ -256,6 +258,7 @@ limits = [
 ]
 next_action = [
   "Keep the console and phase 4 GOP mappings consistent in the next build. Test wake and return to active swaps using real HID input, preserving Data.",
+  "Run the new opt-in DPU survey first, then test the DSI 120 Hz switch separately while retaining the GOP image as the fallback."
 ]
 evidence = [
   { kind = "device", reference = "docs/evidence/ipados27-gop60-lockscreen.png", command = "Compare video frames 30, 134 and 162 at 30 fps", revision = "35fb56da0d8b338b40c30300bbae47da92f4287b", result = "The lock screen clock disappears while the bottom prompt remains for another 28 frames, followed by a black display." },
