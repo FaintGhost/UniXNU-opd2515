@@ -68,5 +68,14 @@ enum {
     kOpdGpuTelemetryGxInt0,
     kOpdGpuTelemetrySqeCntl,
     kOpdGpuTelemetryRbBase,
+    kOpdGpuTelemetryCoreStage,
+    kOpdGpuTelemetrySqeVer,
+    kOpdGpuTelemetryCoreTest1,
+    kOpdGpuTelemetryCoreTest2,
+    kOpdGpuTelemetryCoreFence,
+    kOpdGpuTelemetryCoreRptr,
+    kOpdGpuTelemetryCoreInt0,
+    kOpdGpuTelemetryCoreIrqCount,
+    kOpdGpuTelemetryCoreZap,
     kOpdGpuTelemetryCount
 };

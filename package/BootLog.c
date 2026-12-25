@@ -1055,6 +1055,11 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              t[kOpdGpuTelemetryRbbmStatus], t[kOpdGpuTelemetryRbbmStatus1], t[kOpdGpuTelemetryGxInt0],
              t[kOpdGpuTelemetrySqeCntl], t[kOpdGpuTelemetryRbBase]);
     at = put(out, at, cap, row, sizeof row);
+    snprintf(row, sizeof row, "[opd gpu5] core=%u sqe=%08x t1=%08x t2=%08x fence=%u rptr=%u int0=%08x irq=%u zap=%08x",
+             t[kOpdGpuTelemetryCoreStage], t[kOpdGpuTelemetrySqeVer], t[kOpdGpuTelemetryCoreTest1],
+             t[kOpdGpuTelemetryCoreTest2], t[kOpdGpuTelemetryCoreFence], t[kOpdGpuTelemetryCoreRptr],
+             t[kOpdGpuTelemetryCoreInt0], t[kOpdGpuTelemetryCoreIrqCount], t[kOpdGpuTelemetryCoreZap]);
+    at = put(out, at, cap, row, sizeof row);
   }
   if (log_display_on && &native_legacy_content_count && native_legacy_content_count) {
     const uint32_t total = native_legacy_content_count;
