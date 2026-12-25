@@ -205,7 +205,20 @@ gop_code = gop_source.read_text()
 mapping = 'provider->mapDeviceMemoryWithIndex(0,kIOMapInhibitCache)'
 require(gop_code.count(mapping) == 1, 'Expected exactly one GOP framebuffer mapping')
 local_source = OUT / gop_source.name
-local_source.write_text(gop_code.replace(mapping, 'provider->mapDeviceMemoryWithIndex(0,kIOMapWriteCombineCache)'))
+patched = gop_code.replace(mapping, 'provider->mapDeviceMemoryWithIndex(0,kIOMapWriteCombineCache)')
+content_decl_anchor = 'extern "C" void native_legacy_copy_timing_observed(uint64_t ticks,uint64_t bytes);'
+content_decl = content_decl_anchor + '\nextern "C" void native_legacy_content_observed(const void *,uint64_t,uint64_t,uint32_t,uint32_t,uint32_t,uint32_t);'
+require(patched.count(content_decl_anchor) == 1, 'Expected one content telemetry declaration anchor')
+patched = patched.replace(content_decl_anchor, content_decl)
+content_call_anchor = '        if(!native_legacy_copy_layout(reinterpret_cast<volatile void *>(bootMapping->getVirtualAddress()),'
+content_call = '        native_legacy_content_observed(source->getVirtualAddress(),source->getLength(),sourceStride,width,height,format,0);\n' + content_call_anchor
+require(patched.count(content_call_anchor) == 1, 'Expected one 8-bit content telemetry call anchor')
+patched = patched.replace(content_call_anchor, content_call)
+blank_anchor = '            native_legacy_frame_observed(1,0,0,0,0,0);'
+blank_call = blank_anchor + '\n            native_legacy_content_observed(nullptr,0,0,bw,bh,0,1);'
+require(patched.count(blank_anchor) >= 1, 'Expected at least one blank content telemetry call anchor')
+patched = patched.replace(blank_anchor, blank_call)
+local_source.write_text(patched)
 compile_cpp(local_source, OUT / 'NativeLegacyDisplay.o', ['-I', str(gop_source.parent)])
 check_object((OUT / 'NativeLegacyDisplay.o').read_bytes(), 'NativeLegacyDisplay')
 
@@ -474,6 +487,7 @@ sources = [
     dpu_source,
     KITS / 'Opd2515DisplayProto.h',
     KITS / 'Opd2515DpuTelemetry.h',
+    KITS / 'Opd2515FrameContent.h',
 ]
 
 (OUT / 'build-report.json').write_text(json.dumps(dict(

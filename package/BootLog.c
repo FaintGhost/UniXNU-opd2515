@@ -16,6 +16,7 @@
 #include "BootLatencyFiles.h"
 #include "BootTime.h"
 #include "Opd2515DpuTelemetry.h"
+#include "Opd2515FrameContent.h"
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <mach/mach_time.h>
@@ -268,6 +269,10 @@ extern volatile uint32_t native_dpu_pipes[54] __attribute__((weak_import));
 extern volatile uint32_t native_dpu_more[40] __attribute__((weak_import));
 extern volatile uint32_t native_ufs_dpu_smmu[24] __attribute__((weak_import));
 extern volatile uint32_t opd2515_dpu_telemetry[kOpdDpuTelemetryCount] __attribute__((weak_import));
+extern volatile uint32_t native_legacy_content_count __attribute__((weak_import));
+extern volatile uint32_t native_legacy_content[kOpdContentRing][kOpdContentFields] __attribute__((weak_import));
+extern volatile uint32_t native_legacy_content_colors[kOpdContentRing][4] __attribute__((weak_import));
+extern volatile uint32_t native_legacy_content_counts[kOpdContentRing][4] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_surfaces[14] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 extern volatile uint64_t native_legacy_center_half[2] __attribute__((weak_import));
@@ -1013,6 +1018,24 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
              t[kOpdDpuTelemetryFrameDelta], t[kOpdDpuTelemetryIntf1Frames],
              t[kOpdDpuTelemetryPacketsOk], t[kOpdDpuTelemetryPacketsFailed], t[kOpdDpuTelemetryErrorStage]);
     at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_display_on && &native_legacy_content_count && native_legacy_content_count) {
+    const uint32_t total = native_legacy_content_count;
+    const uint32_t count = total < kOpdContentRing ? total : kOpdContentRing;
+    for (uint32_t back = 0; back < count && back < 6; ++back) {
+      const uint32_t slot = (total - 1 - back) % kOpdContentRing;
+      const volatile uint32_t *r = native_legacy_content[slot];
+      char row[220];
+      snprintf(row, sizeof row, "[fb content] #%u kind=%u t=%us %ux%u str=%u fmt=%08x smp=%u nb=%u op=%u tr=%u oth=%u c0=%08x:%u c1=%08x:%u c2=%08x:%u c3=%08x:%u",
+               total - back, r[kOpdContentKind], r[kOpdContentTime], r[kOpdContentWidth], r[kOpdContentHeight],
+               r[kOpdContentStride], r[kOpdContentFormat], r[kOpdContentSamples], r[kOpdContentNonBlack],
+               r[kOpdContentOpaque], r[kOpdContentTransparent], r[kOpdContentOther],
+               native_legacy_content_colors[slot][0], native_legacy_content_counts[slot][0],
+               native_legacy_content_colors[slot][1], native_legacy_content_counts[slot][1],
+               native_legacy_content_colors[slot][2], native_legacy_content_counts[slot][2],
+               native_legacy_content_colors[slot][3], native_legacy_content_counts[slot][3]);
+      at = put(out, at, cap, row, sizeof row);
+    }
   }
   if (&sheng_sigp_recovered) {
     char row[48];

@@ -15,6 +15,7 @@
 #include <mach/kmod.h>
 #include <machine/machine_routines.h>
 #include "LidClamshell.h"
+#include "Opd2515FrameContent.h"
 extern "C" kmod_info_t g_kernel_kmod_info;
 extern "C" void native_legacy_display_static_init(void) __asm__("__GLOBAL__sub_I_NativeLegacyDisplay.cpp");
 extern "C" IOService *native_legacy_display_allocate(void);
@@ -197,6 +198,69 @@ void native_legacy_frame_colors_observed(const uint32_t *colors,const uint64_t *
     n-=1;
     for(unsigned i=0;i<4;++i){native_legacy_frame_colors[n][i]=colors[i];native_legacy_frame_color_counts[n][i]=counts[i];}
     native_legacy_frame_color_other[n]=other;
+}
+// Opt-in sparse content sampler for accepted frames. It keeps the last 16 samples in a ring so a
+// later SHLOG round can compare lock-screen, unlock and negative-one frames without a full scan.
+volatile uint32_t native_legacy_content_count;
+volatile uint32_t native_legacy_content[kOpdContentRing][kOpdContentFields];
+volatile uint32_t native_legacy_content_colors[kOpdContentRing][4];
+volatile uint32_t native_legacy_content_counts[kOpdContentRing][4];
+extern "C" void native_legacy_content_observed(const void *source, uint64_t sourceBytes, uint64_t sourceStride,
+    uint32_t width, uint32_t height, uint32_t format, uint32_t kind) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        unsigned value = 0;
+        enabled = PE_parse_boot_argn("opd-fb-content", &value, sizeof(value)) && value == 1u;
+    }
+    if (!enabled || !width || !height || width > 16384u || height > 16384u) return;
+    const uint32_t slot = __atomic_fetch_add(&native_legacy_content_count, 1u, __ATOMIC_RELAXED) % kOpdContentRing;
+    volatile uint32_t *r = native_legacy_content[slot];
+    for (unsigned i = 0; i < kOpdContentFields; ++i) r[i] = 0;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    r[kOpdContentTime] = (uint32_t)(ns / 1000000000ull);
+    r[kOpdContentWidth] = width;
+    r[kOpdContentHeight] = height;
+    r[kOpdContentStride] = (uint32_t)sourceStride;
+    r[kOpdContentFormat] = format;
+    r[kOpdContentKind] = kind;
+    if (kind != 0u || !source || sourceStride < (uint64_t)width * 4u ||
+        sourceStride > UINT64_MAX / height || sourceStride * height > sourceBytes) {
+        r[kOpdContentValid] = 1u;
+        return;
+    }
+    uint32_t colors[4] = {}, counts[4] = {};
+    uint32_t samples = 0, nonblack = 0, opaque = 0, transparent = 0, other = 0;
+    const uint8_t *base = reinterpret_cast<const uint8_t *>(source);
+    for (uint32_t gy = 0; gy < 64u; ++gy) {
+        const uint32_t y = ((2u * gy + 1u) * height) / 128u;
+        const uint8_t *row = base + (uint64_t)y * sourceStride;
+        for (uint32_t gx = 0; gx < 64u; ++gx) {
+            const uint32_t x = ((2u * gx + 1u) * width) / 128u;
+            uint32_t pixel = 0;
+            memcpy(&pixel, row + (uint64_t)x * 4u, 4);
+            ++samples;
+            if (pixel & 0x00ffffffu) ++nonblack;
+            const uint32_t alpha = pixel >> 24;
+            if (alpha == 0xffu) ++opaque;
+            if (alpha == 0u) ++transparent;
+            unsigned i = 0;
+            while (i < 4u && counts[i] && colors[i] != pixel) ++i;
+            if (i < 4u && colors[i] == pixel) ++counts[i];
+            else if (i < 4u) { colors[i] = pixel; counts[i] = 1u; }
+            else ++other;
+        }
+    }
+    r[kOpdContentSamples] = samples;
+    r[kOpdContentNonBlack] = nonblack;
+    r[kOpdContentOpaque] = opaque;
+    r[kOpdContentTransparent] = transparent;
+    r[kOpdContentOther] = other;
+    r[kOpdContentValid] = 1u;
+    for (unsigned i = 0; i < 4u; ++i) {
+        native_legacy_content_colors[slot][i] = colors[i];
+        native_legacy_content_counts[slot][i] = counts[i];
+    }
 }
 // The life of every accepted swap, from the kernel's side: validated (the client submitted it), offered to the GPU copy (or started on the CPU),
 // and retired. Times are microseconds since boot; the last 64 are kept.
