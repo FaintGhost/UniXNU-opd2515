@@ -4522,7 +4522,6 @@ void gpuStage2Thread(void *arg, wait_result_t) {
 }  // namespace
 
 extern "C" {
-extern "C" {
 
 bool opd2515_gpu_agx_up(void) {
     return __atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE) &&
@@ -4957,6 +4956,53 @@ void opd2515_gpu_agx_stat(void *line) {
     p->version = 1u;
     __atomic_store_n(&gStatLine, p, __ATOMIC_RELEASE);
     statPublish();
+}
+
+void opd2515_gpu_set_dcvs(int on) {
+    __atomic_store_n(&gGpuDcvsWant, on ? 1u : 0u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(&gGpuDcvsEvt));
+}
+
+void opd2515_gpu_set_ifpc(int on) {
+    __atomic_store_n(&gGpuIfpcWant, on ? 1u : 0u, __ATOMIC_RELEASE);
+    thread_wakeup(reinterpret_cast<event_t>(&gGpuDcvsEvt));
+}
+
+void opd2515_gpu_get_telemetry(Opd2515GpuTelemetry *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    const bool up = __atomic_load_n(&gApiUp, __ATOMIC_ACQUIRE);
+    out->up = up ? 1u : 0u;
+    if (!up) return;
+    const uint32_t issued  = __atomic_load_n(&gLastFence, __ATOMIC_ACQUIRE);
+    const uint32_t retired = gFenceView ? gFenceView[kFenceOff / 4u] : 0u;
+    out->pending = issued - retired;
+    out->oppIdx  = static_cast<uint8_t>(__atomic_load_n(&gCurGpuOpp, __ATOMIC_ACQUIRE));
+    out->bwKbps  = __atomic_load_n(&gCurGpuBwKbps, __ATOMIC_ACQUIRE);
+    bool gxOn = false;
+    bool busy = (out->pending != 0u);
+    if (gGpu && gmuReadable()) {
+        uint32_t pwrClk = rdG(GMU_PWR_CLK_STATUS);
+        gxOn = ((pwrClk & 3u) == 0u);
+        uint32_t cxBusy = rdG(GPU_GMU_AO_GPU_CX_BUSY_STATUS);
+        if (cxBusy & kCxBusyGpu) busy = true;
+        if (gxOn && gCoreOob) {
+            uint32_t rbbm = rdG(RBBM_STATUS);
+            uint32_t rptr = rdG(CP_RB_RPTR);
+            uint32_t wptr = rdG(CP_RB_WPTR);
+            if (((rbbm & ~1u) != 0u) || (rptr != wptr)) busy = true;
+        }
+    }
+    out->gxOn    = gxOn ? 1u : 0u;
+    out->busy    = busy ? 1u : 0u;
+    out->dcvsOn  = static_cast<uint8_t>(__atomic_load_n(&gGpuDcvsOn, __ATOMIC_ACQUIRE) ? 1u : 0u);
+    out->busyPct = static_cast<uint8_t>(__atomic_load_n(&gGpuBusyPct, __ATOMIC_ACQUIRE));
+    out->ifpcOn  = static_cast<uint8_t>(__atomic_load_n(&gGpuIfpcOn, __ATOMIC_ACQUIRE) ? 1u : 0u);
+    out->ifpcPct = static_cast<uint8_t>(__atomic_load_n(&gIfpcPct, __ATOMIC_ACQUIRE));
+    out->gpuMhz  = gxOn ? __atomic_load_n(&gCurGpuMhz, __ATOMIC_ACQUIRE) : 0u;
+    if (smmuReadable()) {
+        out->cb0Fsr = rd32(gSmmu + smmuCb(0) + kCbFsr) & kFsrAll;
+    }
 }
 
 
