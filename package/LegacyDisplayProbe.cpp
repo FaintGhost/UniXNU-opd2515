@@ -600,7 +600,9 @@ void busyReport(void *, wait_result_t) {
 }  // namespace
 
 void native_legacy_display_late_probe(void) {
-    opd2515_dpu_probe_init();
+    unsigned dpuMode = 0;
+    if (PE_parse_boot_argn("opd-dpu", &dpuMode, sizeof(dpuMode)) && dpuMode)
+        opd2515_dpu_probe_init();
     {thread_t thread = nullptr; if (kernel_thread_start(busyReport, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);}
     native_keystore_probe();
     IOService *display=pendingLegacyDisplay;if(!display){native_legacy_display_checkpoint();return;}pendingLegacyDisplay=nullptr;
