@@ -79,11 +79,9 @@ int      gpuAgxMapAttr(uint32_t id, uint64_t va, const uint64_t *pa, uint32_t pa
 // Fixed-size placeholders come from Opd2515GpuFw.S and are packed locally from
 // inputs/gpu-firmware by tools/inject_gpu_firmware.py. Keeping the definitions in
 // assembly prevents the compiler from constant-folding the placeholder bytes.
-extern "C" {
 extern const uint8_t opd2515_gmu_fw_image[111686];
 extern const uint8_t opd2515_sqe_fw_image[122452];
 extern const uint8_t opd2515_zap_fw_image[12088];
-}
 static constexpr uint64_t kGmuFwSize = 111686;
 static constexpr uint64_t kSqeFwSize = 122452;
 static constexpr uint64_t kZapFwSize = 12088;
