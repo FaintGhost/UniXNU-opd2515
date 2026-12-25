@@ -15,6 +15,7 @@ import sys
 from kernel_target import ARCH, IOS_VERSION, TRIPLE, check_object
 
 BUILD = os.environ.get('UNIXNU_IPSW_BUILD') or '24A446'
+DPU_LINK = os.environ.get('OPD2515_LINK_DPU') == '1'
 MACOS = os.environ.get('UNIXNU_XNU_TARGET') == 'macosx'
 if ARCH != 'arm64e' or IOS_VERSION.split('.')[0] != '27' or BUILD != '24A446' or MACOS:
     raise SystemExit('build-opd2515-legacy-display-27.py supports arm64e iPadOS 27 (24A446).')
@@ -357,8 +358,8 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 late = OUT / 'NativeLegacyDisplay.late.o'
 run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
 
-source = KITS / 'LegacyDisplayProbe.cpp'
-compile_cpp(source, OUT / 'LegacyDisplayProbe.o')
+source_extra = ['-DOPD2515_LINK_DPU=1'] if DPU_LINK else []
+compile_cpp(source, OUT / 'LegacyDisplayProbe.o', source_extra)
 
 support = OUT / 'LegacyDisplaySupport27.cpp'
 support.write_text('''// SPDX-License-Identifier: BSD-2-Clause-Patent
@@ -427,8 +428,10 @@ compile_cpp(support, OUT / 'LegacyDisplaySupport27.o')
 
 keystore_source = KITS / 'KeyStoreProbe.cpp'
 compile_cpp(keystore_source, OUT / 'KeyStoreProbe.o')
-# Keep the DPU source in provenance while excluding it from the default force-loaded archive.
+# The DPU source remains provenance-only unless the explicit link experiment is enabled.
 dpu_source = KITS / 'Opd2515DpuProbe.cpp'
+if DPU_LINK:
+    compile_cpp(dpu_source, OUT / 'Opd2515DpuProbe.o')
 print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeKeyStoreEvents'], text=True), end='')
 keyevents = ROOT / 'build/apple-key-store-state'
 keyevents_late = keyevents / 'NativeKeyStoreEvents.late.o'
@@ -443,9 +446,12 @@ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--global
 
 archive = OUT / 'libNativeLegacyDisplay.late.a'
 archive.unlink(missing_ok=True)
-run(['xcrun', 'ar', 'rcs', archive, late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
-     OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
-     OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o'])
+archive_members = [late, OUT / 'original-bindings.o', OUT / 'original-addresses.o',
+                   OUT / 'LegacyDisplayProbe.o', OUT / 'LegacyDisplaySupport27.o', gop_late,
+                   OUT / 'KeyStoreProbe.o', keyevents_late, input_late, OUT / 'GeniSpi.o', OUT / 'Opd2515Goodix.o']
+if DPU_LINK:
+    archive_members.append(OUT / 'Opd2515DpuProbe.o')
+run(['xcrun', 'ar', 'rcs', archive, *archive_members])
 
 sources = [
     spi / 'GeniSpi.c', spi / 'GeniSpi.h', KITS / 'Opd2515Goodix.cpp', KITS / 'Opd2515Goodix.h',
@@ -480,5 +486,6 @@ sources = [
     inherited_native_entries=native,
     original_bindings='fixed-collection-addresses',
     original_instructions_modified=False,
+    dpu_link=DPU_LINK,
 ), indent=2) + '\n')
 print(f'Built OPD2515 GOP Legacy Display + AppleKeyStoreState ({BUILD}): {len(owned)} owned, {len(native)} native, {len(bindings)} bindings')

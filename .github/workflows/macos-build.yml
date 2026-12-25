@@ -33,6 +33,10 @@ on:
         description: "Also build payload.img (requires UNIXNU_UNIQUE_CHIP_ID secret)"
         type: boolean
         default: false
+      link_dpu:
+        description: "Link the opt-in OPD2515 DPU probe object"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,6 +54,7 @@ jobs:
       UNIXNU_IPSW_JOBS: 16
       GITHUB_TOKEN: ${{ github.token }}
       UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+      OPD2515_LINK_DPU: ${{ inputs.link_dpu && '1' || '0' }}
     steps:
       - name: Check out device repository
         uses: actions/checkout@v4
