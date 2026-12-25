@@ -101,6 +101,8 @@ static_assert(kOpdGpuTelemetryCount == 64, "opd2515 GPU telemetry layout");
 
 namespace {
 
+void setGpuTelemetry(unsigned index, uint32_t value);
+
 // ---- Physical blocks (verified from capture/live.dts) ----
 constexpr uint64_t kGccPhys    = 0x00100000ULL;
 constexpr size_t   kGccSize    = 0x80000UL;
