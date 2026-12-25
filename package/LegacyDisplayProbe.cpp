@@ -525,7 +525,6 @@ void native_legacy_display_probe(void) {
 void native_legacy_display_late_probe(void);
 extern void native_keystore_probe(void);
 extern void opd_input_start(void);
-extern "C" void opd2515_dpu_probe_init(void);
 // IOKit's busy services while the registry is not quiet: the network configuration names interfaces only once IOKit is quiet (or after its
 // 240 s limit), and the TimeSync clock manager waits for quiet too, so a service whose matching never ends holds up the network, TimeSync
 // and everything waiting on them (macOS run28: en0 named after 240 s, WindowServer waiting on clocksyncd). Every 10 s for 10 minutes, while
@@ -600,9 +599,6 @@ void busyReport(void *, wait_result_t) {
 }  // namespace
 
 void native_legacy_display_late_probe(void) {
-    unsigned dpuMode = 0;
-    if (PE_parse_boot_argn("opd-dpu", &dpuMode, sizeof(dpuMode)) && dpuMode)
-        opd2515_dpu_probe_init();
     {thread_t thread = nullptr; if (kernel_thread_start(busyReport, nullptr, &thread) == KERN_SUCCESS) thread_deallocate(thread);}
     native_keystore_probe();
     IOService *display=pendingLegacyDisplay;if(!display){native_legacy_display_checkpoint();return;}pendingLegacyDisplay=nullptr;
