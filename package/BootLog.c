@@ -15,6 +15,7 @@
 #include <kern/startup.h>
 #include "BootLatencyFiles.h"
 #include "BootTime.h"
+#include "Opd2515DpuTelemetry.h"
 #include <kern/thread.h>
 #include <kern/clock.h>
 #include <mach/mach_time.h>
@@ -266,6 +267,7 @@ extern volatile unsigned native_lookup_count __attribute__((weak_import));
 extern volatile uint32_t native_dpu_pipes[54] __attribute__((weak_import));
 extern volatile uint32_t native_dpu_more[40] __attribute__((weak_import));
 extern volatile uint32_t native_ufs_dpu_smmu[24] __attribute__((weak_import));
+extern volatile uint32_t opd2515_dpu_telemetry[kOpdDpuTelemetryCount] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_surfaces[14] __attribute__((weak_import));
 extern volatile uint32_t native_legacy_swapstat[16] __attribute__((weak_import));
 extern volatile uint64_t native_legacy_center_half[2] __attribute__((weak_import));
@@ -996,6 +998,21 @@ static size_t compose(char *out, size_t cap, uint32_t slot, unsigned now) {
     char row[220];
     native_legacy_prepare_report(row, sizeof row);
     at = put(out, at, cap, "[scanout prepare]", 18); at = put(out, at, cap, row, sizeof row);
+  }
+  if (log_display_on && &opd2515_dpu_telemetry && opd2515_dpu_telemetry[kOpdDpuTelemetryProbe]) {
+    const volatile uint32_t *t = opd2515_dpu_telemetry;
+    char row[360];
+    snprintf(row, sizeof row, "[opd dpu] probe=%x hw=%08x mdp=%08x sel=%08x ctl0=%08x vig=%08x:%u/%08x:%u intf1=%u dsi=%08x/%08x/%08x smmu=%08x fps=%u/%u/%u fr=%u+%u pkt=%u/%u err=%u",
+             t[kOpdDpuTelemetryProbe], t[kOpdDpuTelemetryMdssHwRev], t[kOpdDpuTelemetryMdpVer],
+             t[kOpdDpuTelemetryIntfSel], t[kOpdDpuTelemetryCtl0Flush],
+             t[kOpdDpuTelemetryVig0Addr], t[kOpdDpuTelemetryVig0Stride],
+             t[kOpdDpuTelemetryVig1Addr], t[kOpdDpuTelemetryVig1Stride],
+             t[kOpdDpuTelemetryIntf1Frames], t[kOpdDpuTelemetryDsiCtrl], t[kOpdDpuTelemetryDsiStatus],
+             t[kOpdDpuTelemetryDsiCmdDma], t[kOpdDpuTelemetrySmmuIdr0],
+             t[kOpdDpuTelemetryRequestedHz], t[kOpdDpuTelemetryMeasuredHz], t[kOpdDpuTelemetryFpsCurrent],
+             t[kOpdDpuTelemetryFrameDelta], t[kOpdDpuTelemetryIntf1Frames],
+             t[kOpdDpuTelemetryPacketsOk], t[kOpdDpuTelemetryPacketsFailed], t[kOpdDpuTelemetryErrorStage]);
+    at = put(out, at, cap, row, sizeof row);
   }
   if (&sheng_sigp_recovered) {
     char row[48];

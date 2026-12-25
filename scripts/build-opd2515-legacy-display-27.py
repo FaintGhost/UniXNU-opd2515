@@ -473,6 +473,7 @@ sources = [
     ROOT / 'drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp',
     dpu_source,
     KITS / 'Opd2515DisplayProto.h',
+    KITS / 'Opd2515DpuTelemetry.h',
 ]
 
 (OUT / 'build-report.json').write_text(json.dumps(dict(

@@ -1,81 +1,136 @@
-# UniXNU-opd2515 技术交接与复现手册（iPadOS 27.0.1 / SM8845P）
+# OPD2515 iPadOS 27 移植交接（2026-12-25）
 
-本文档记录 OPPO Pad mini（`OPD2515` / `OP6548L1`，Qualcomm `SM8845P` “Alor”）移植开源 **UniXNU Format 2 iPadOS 27.0.1（`24A446`，arm64e）** 的全部实机进展、关键踩坑与修复结论，以及更换工作环境后如何一键接续推进。
+## 目标与约束
 
----
+- 目标设备：OPPO Pad mini `OPD2515` / `OP6548L1`，SM8845P “Alor”，12 GiB / 256 GiB。
+- 目标系统：iPadOS 27.0.1 `24A446`，arm64e，XNU `12377.121.6`。
+- 最终目标：可日常使用的完整移植，包括稳定 UI 合成、壁纸/负一屏、120 Hz 刷新、触控与 Home Gesture、GPU 加速、后台服务治理、电池和休眠。
+- 只允许 `fastboot boot` 测试；禁止 `fastboot flash`、`erase`、`format`。
+- 每次 RAM boot 前做两次身份检查：serial `0000000000000000`、state `fastboot`、product `canoe`。
+- 禁止使用 stock ABL serial `66517258` 给 UniXNU 镜像。
+- 保留现有 GPT、generation-1 Data、22 GiB Data seed、诊断区和已知可用镜像。
+- `data-persist=2` 不变；默认 `board.toml` 启动参数不变。
+- DPU 寄存器写必须由显式 boot argument 打开。
+- GPU 只能走 SM8845 Adreno 829 Gen8 路径，不能复用 A740 寄存器定义，也不能只凭 bootarg 启用 `gpu-owned-coherent`。
+- 专有 GPU 固件在本地 `inputs/gpu-firmware/`，不得进入 Git。
+- 沟通语言：中文。硬件测试由用户执行。
 
-## 一、仓库分工（已彻底分离）
+## 工作树与关键提交
 
-| 仓库 | 用途 | 当前状态 |
+- 设备仓库：`refs/UniXNU-opd2515`
+- 当前分支：`codex/opd2515-ls-refresh`
+- 当前 HEAD：`51215c9 opd2515: fix opt-in DPU source selection`
+- Core 仓库：`refs/UniXNU`，工作树有本地未提交调试修改；CI 通过 `core_ref` 使用上游提交。
+- 参考实现：`refs/OPPO-Pad-Mini-macOS-Release`
+- 未提交的本轮修改：
+  - `package/Opd2515DpuTelemetry.h`（新增）
+  - `package/Opd2515DpuProbe.cpp`（增加 DPU 寄存器遥测和 INTF1 帧计数测量）
+  - `package/BootLog.c`（SHLOG 增加 `[opd dpu]` 行）
+  - `scripts/build-opd2515-legacy-display-27.py`（把遥测头加入构建哈希）
+
+## 已验证基线镜像
+
+| 镜像 | 用途 | SHA-256 |
 | --- | --- | --- |
-| [`nansi00/UniXNU-sm8845-common`](https://github.com/nansi00/UniXNU-sm8845-common) | 共享 SM8845P SoC 设备树与 XNU 补丁（`sm8845-mpidr-aff2.patch` 等） | 已推 `main`（`50a5a67`），8 核 SMP 实机验证 |
-| [`nansi00/UniXNU-opd2515`](https://github.com/nansi00/UniXNU-opd2515) | 本仓库：开源 iPadOS 27.0.1（`24A446`）Format-2 移植研究 | 已推 `main`，Stage 6b/7 CI 绿灯就绪 |
-| [`nansi00/OPPO-Pad-Mini-macOS-Release`](https://github.com/nansi00/OPPO-Pad-Mini-macOS-Release) | Fork 自 `GuangYiDing/OPPO-Pad-Mini-macOS-Release`，日常主力 macOS 27.3 `v0.2.1` | 独立维护，256 GB 机型已扩容 96 GiB 持久盘 |
+| `out/boot-ipados27-nodpu-input-pacargs.img` | 稳定 GOP/PAC/input 基线，无 DPU 符号 | `fe88332741876442d167bc5716cf5dddbe76d16d2adfc0bb881d75eacbdc5763` |
+| `out/boot-ipados27-dpu-link-control.img` | 仅链接 DPU，无运行参数 | `12bf4083f139a2ee29f9bf6d4692fd480b496c000e64bb24eadd08afd3f65638` |
+| `out/boot-ipados27-dpu-survey-link.img` | `opd-dpu=1` 只读 survey | `a6a510cb958f58a18d309b4e321710e07e5d932dcd00313706cd34bbeb3e704e` |
+| `out/boot-ipados27-dpu-120-link.img` | `opd-dpu=2 opd-dpu-fps=120` | `72f7fea09ff51b826897d6d096a4c01f3417b918f861363a5c9c75762744bbfc` |
 
----
+构建与验证：
 
-## 二、已完成的实机验证与最新代码状态
+- 正确 no-DPU CI run：`51729224697`，kernel SHA-256 `8777faf4cfae64b32e481bb448d553a385b89743450a32df523277d1d8d37412`。
+- DPU 链接 CI run：`51740752280`，kernel SHA-256 `56ca275259d3a4d105b70b0c8af3699a072146211f3f86456f775da3b54c0e38`。
+- PAC ADT SHA-256：`76cfc008c0dbbf7b94ea6dfa93927229969bdaf5ab5ccf8ab7c3c72f0e1d0ae8`。
+- 本地 WSL 验证：`.tools/desktop/check_kernel.py`（需要 WSL，Windows 缺 capstone）。
 
-### 已在真机上跑通的里程碑（证据均在 `docs/evidence/`）
-1. **BDS/GBL Fastboot 内存引导链**：`UniXNU.efi`（RAMDisk 优先版）+ `DarwinBoot.efi` + 208 MiB FAT32 载荷（`docs/evidence/bds-*.jpg`、`xnu-darwinboot-handoff-3squares.jpg`）。
-2. **arm64e EL1 PAC & 6 GiB DRAM MMU**：6 GiB 窗口 `0x980000000..0xB00000000` 经核对避开全部 69 个 `reserved-memory`；通过 `use_contiguous_hint=0` 越过 `arm_vm_prot_finalize` 断言（`docs/evidence/xnu-ipados27-iofindbsdroot-stage5-pass.jpg`）。
-3. **8 核 Oryon SMP**：合入 `UniXNU-sm8845-common` 的 `sm8845-mpidr-aff2.patch` 后达成 **`OPD2515 SMP: topo=8 real=8 online=8/8`**，全部 8 核定时器与 GICv3 SGI IPI 正常（`docs/evidence/xnu-ipados27-smp8-online-all8-cores.jpg`）。
-4. **滚动帧缓冲控制台 + `IOMobileFramebufferLegacy`**：
-   - `opd2515-framebuffer-console.patch` 实机输出完整 `-v` 滚动日志；
-   - 移除 `offline-mobile-graphics-client=1` 后，成功跑过 **`IOMobileFramebufferLegacy::start()`** 并创建 `1680×2520` 默认 Surface：**`opd2515-fb: default surface ... status 0x0 valid 1 1680x2520 stride 6784 bytes 17096704`**（`docs/evidence/xnu-ipados27-iomfb-legacy-surface-pass.jpg`）。
-5. **SM8845P UFS 4.0 HS-G5 只读全链路 + 36-bit HLOS DMA**：
-   - 实机验证 `UIC_CMD_DME_HIBER_EXIT (0x18)` + `IS.UHXS (0x20)` 唤醒 HS-G5（`g=5/5`）；
-   - `START STOP UNIT` 将 `SAMSUNG KLUEG4RHKF-F0H1` 从 `0x33` 唤醒至 `0x11`；
-   - `CAP16` 读出 `last_lba=61853695 blk=4096`，`LBA 1` 读出 `EFI PART`，且在 `0x8c4969000`（36-bit HLOS 内存）完成 DMA `ocs=0x0, gfsr=0x0`（`docs/evidence/xnu-ipados27-ufs-gpt-readonly-pass.jpg`）。
+## 已实机确认
 
-### 已合入仓库且 CI 绿灯（待下一次实机挂载验证）
-- **SM8845P 适配版 `drivers/ShengUfs/`**：
-  - `RootLayout.h` 锁定独立分区名 `"unixnu_ipados"`（不碰 Android `userdata` 或 macOS `unixnu`）；
-  - `SmmuTakeover.h` 直接复用固件的 `SMR[0]=0x80000060 -> cb0`（VA64 Stage-1 bypass，`CBA2R=1, SCTLR.M=0`），不重写 SMMU 寄存器以规避 `SBFES`；
-  - `NativeUfs.cpp` 启动队列前自动发 `DME_HIBER_EXIT (0x18)`，默认显式 cache 维护。
-- **XNU 启动钩子与设备树**：
-  - `patches/xnu-12377/opd2515-source-storage.patch` 在 `bsd_init()` 的 `vfsinit()` 之后弱引用调用 `native_source_storage_start()`；
-  - `dts/opd2515.dts` 已启用 `&ufs { status = "okay"; };`。
-- **16 KiB 64-bit 用户态 VA / ASLR 对齐补丁**：
-  - `patches/xnu-12377/opd2515-vm-align-16k-user-va.patch`（移植自 `yzddmr6/onepluspad-2pro-macos`），保持 4 KiB 硬件页表同时让 64 位用户态动态映射与 Mach-O/dyld 基址对齐 16 KiB。
-- **VerifiedRoot 策略与 Data 种子**：
-  - `scripts/policies/ipados-27.0.1-24A446/{OS,SystemOS}/` 已提交公开锚点与已签名策略头（私钥永不入仓）；
-  - `.github/workflows/make-ipados-data-seed.yml` 可一键在 `macos-15` Runner 生成 22 GiB iPadOS APFS Data 种子（UUID `283E275C-7F70-4D41-BFE9-B54AF488EB9A` 已钉在 `configs/opd2515_ipados27_defconfig`）；
-  - `.github/workflows/macos-build.yml` Run **`#50042518892`**（commit `abc3987`）已全绿通过，产出 `kernel.macho` + `root-policies.bin`。
+- BDS / DarwinBoot / arm64e EL1 PAC / 6 GiB DRAM MMU / 8 核 SMP 全部工作。
+- GOP 60 Hz CPU 呈现工作；`IOMFBNumLayers` 发布 `MaxNumLayers=1`。
+- 稳定基线已越过 `disk2s1 mounting`，解锁和上滑 Home 均成功。
+- Goodix GT9966、按钮、PM8550 PON、HID 上报工作；Settings 及触摸交互已验证。
+- 启动策略恢复 marker 后，`lite_jobs` 不再破坏电源键与触摸；启动策略实验仍只允许 RAM boot。
+- LaunchServices 刷新已把 `IconState.plist` 和 `DesiredIconState.plist` 恢复为完整布局（8 项 Dock，页面 `[12,22,1]` 与 `[17,22]`）。
+- PAC edge wrapper 已实机成功：`installed=1`、`install=3/220/256`、约 55–56 次 contacts、`from_edge=16`，从应用和 Settings 返回桌面均成功。
+- PAC 运行期间 BackBoard PID 65、SpringBoard PID 30 稳定；display slow=0、fence/scanout wait=0、GPU hang/restart=0。
+- DPU 链接控制、只读 survey、120 Hz RAM boot 都能进入系统并完成 Home Gesture。
+- 目前没有证据表明 DPU 链接或 120 Hz DSI 刷新是之前 `disk2s1 mounting` 停滞的原因；根因是 `Opd2515Input`/Goodix 对象被连带移除，已通过 `extern "C"` 修复。
 
----
+## 当前主要问题
 
-## 三、关键踩坑记录（避免新环境重复踩雷）
+1. **壁纸与负一屏**
+   - 锁屏及解锁后壁纸缺失；负一屏存在显示/合成异常。
+   - 已确认 `swap rejected=0`、`prepare failures=0`、零 fence/scanout wait；问题更可能是 CoreAnimation/PosterBoard 合成或表面内容问题，不是简单 GOP 交换失败。
+   - 正常复制路径目前没有记录帧内容；只有黑帧路径会调用 `native_legacy_frame_observed`。这导致无法直接判断壁纸是否已经在 IOSurface 中缺失。
+   - 现有计数器只给出 `copy` 与 `blank` 数量。多次运行出现 `blank` 累计 4/8/10 次，且通常成对出现。
 
-1. **`use_contiguous_hint=0` 必选**：4 KiB 页表 + `native-4k-block-split.patch` 若不带此参数，会在 `arm_vm_init.c:1107` 触发 `ARM_PTE_HINT` 断言。
-2. **SM8845P MPIDR Aff2 掩码**：大核 Cluster 1 的 MPIDR 为 `0x10000 / 0x10100`（Aff2=1），必须依赖 `UniXNU-sm8845-common` 的 `sm8845-mpidr-aff2.patch`。
-3. **SMMU `SBFES` 陷阱**：把 `SMR[0]` 从 `cb0` 改绑到其他 context bank 而未全局 `TLBIALLNSNH` 会触发 `SBFES (0x20000)`；直接沿用固件 `cb0`（VA64 bypass）最安全。
-4. **`offline-mobile-graphics-client=1` 在 iPadOS 27 上必崩**：`offline-component-load-probes.patch` 会对升级为 `IOUserClient2022` 的 `IOMobileFramebufferUserClient` 调用旧版 6 参数 `externalMethod` 触发 `wrong externalMethod for IOUserClient2022`。只需保留 `offline-mobile-graphics-load=1` + `offline-legacy-register=1`，切勿开启 `offline-mobile-graphics-client=1`。
-5. **必须使用 RAMDisk 优先版 `UniXNU.efi`**：若磁盘 `p17 unixnu_esp` 已存在 `unixnu.toml`，联机 `fastboot boot` 测试时必须打包带 RAMDisk 优先补丁的 `UniXNU.efi`，否则会误读磁盘上的旧配置。
-6. **Windows 下严禁使用 `adb exec-in` 写大块设备**：Windows `adb.exe exec-in` 在多 GB 管道写入时会静默丢尾或错位损坏块数据；写 `SHNGROOT` 必须使用 `adb forward tcp:...` + 4 MiB 对齐 TCP 接收端 + 多点 SHA-256 回读校验（或 Linux/macOS 环境）。
-7. **208 MiB BDS Fastboot 会话复用**：每次 `fastboot boot` 208 MiB 镜像都应进入全新的 GBL/BDS Fastboot 会话，避免旧会话 USB 掉线触发 900E。
+2. **GPU 加速**
+   - 需要 SM8845 Adreno 829 Gen8（`qcom,adreno-gpu-gen8-9-0` @ `0x3d00000`、GMU `0x3d37000`、GPU SMMU `0x3da0000`）。
+   - 缺 `gen80900_gmu.bin`、`gen80900_sqe.fw`、`gen80900_zap.mbn`；本地 Android 备份只有 `vendor/gpu/kbc/*`，没有这三份固件。
+   - 参考仓库有完整 `Opd2515DpuProbe.cpp`、`Opd2515GpuProbe.cpp`、`Gen8Regs.h`、`PowerProto.h`、`Opd2515AgxAccelerator.cpp`。
+   - 参考固件钉值：`gen80900_gmu.bin` 111686 B / `13c46730...`，`gen80900_sqe.fw` 122452 B / `c5d6aa50...`，`gen80900_zap.mbn` 12088 B / `2d221950...`（备用 `faf5692a...`）。
 
----
+3. **后台负载**
+   - PAC 运行中 `locationd[360]` 180 秒消耗 `90.036 s` CPU，在 `274.535964 s` 触发 `burning CPU`。
+   - 大量 `memorystatus_perform_idle_demotion()` 超时。
+   - `lite_jobs` 已在代码中，但 `disabled.migrated` marker 使 24A446 没有采用嵌入策略；直接删 marker 的实验曾导致电源键和触摸同时失效，已回滚。
+   - 后续需要更窄的策略，只针对确认高占用的 daemon，并保留已验证的 marker/launchd 行为。
 
-## 四、后续如何从新环境接续 iPadOS 27.0.1 移植
+4. **BackBoard abort**
+   - 历史 run 在 `3520.426 s` 出现 BackBoard PID 65 `SIGABRT`，PID 577 启动，SpringBoard PID 581 启动。
+   - 旧 `.ips` 不匹配当前时间；尚未拿到当前 abort 对应 `.ips`。
+   - 现阶段不能把 Home Gesture 或过渡失败直接归因于它，但需要后续保留匹配 `.ips`。
 
-当前 256 GB 平板已将全部非 Android 空间交给 macOS 27.3（`p16 = 118.2 GiB`）。未来若在 512 GB 机型或重新划出 `>= 40 GiB` 分区 `unixnu_ipados` 时接续推进：
+5. **DPU 验证**
+   - `opd-dpu=1` / `=2` 目前只确认“能启动并进入系统”，尚未取得实机寄存器输出和真实刷新率。
+   - 本轮新增 `opd2515_dpu_telemetry[]` 和 `[opd dpu]` SHLOG 行，尚未构建和实机验证。
+   - 新增遥测包含：MDSS HW_REV、MDP_VER、INTF_SEL、CTL0 FLUSH、VIG0/1 地址与 stride、INTF1 frame count、DSI CTRL/STATUS/CMD_DMA、SMMU IDR0、requested/measured/current fps、frame delta、packets ok/failed、error stage。
+   - `opd-dpu=2` 会在发完 9 包 DCS 后等待 30 ms + 200 ms 采样 INTF1 frame counter，用 `delta * 5` 估算 Hz。
 
-1. **拉取三仓库**：
-   ```sh
-   git clone https://github.com/UniXNU/UniXNU.git
-   git clone https://github.com/nansi00/UniXNU-sm8845-common.git
-   git clone https://github.com/nansi00/UniXNU-opd2515.git
-   ```
-2. **获取内核与 Data 种子**：
-   - 下载最新绿灯 `OPD2515 macOS kernel build` 产物中的 `kernel.macho` 与 `root-policies.bin` 放入 `UniXNU-opd2515/out/`；
-   - 运行或下载 `Build iPadOS 27 Data Seed (22 GiB)` 产物放入 `UniXNU-opd2515/out/scratch-data-ipados27-22g.img`；
-   - 准备 `out/UniXNU-bds.efi`（RAMDisk 优先版）和 `out/DarwinBoot.efi`。
-3. **打包并上机实测 Stage 6b/7 挂盘与 `launchd`**：
-   ```sh
-   UNIXNU_UNIQUE_CHIP_ID=<8位十六进制本机种子> bash tools/pack-ipados27-bootimg.sh
-   fastboot boot out/boot-ipados27.img
-   ```
-   - 预期第一步：屏幕打印 `SourceStorage: UFS started through public IOStorageFamily interface`、`SourceStorage: Data disk started`，挂载 `OS` / `SystemOS` / `22 GiB Data` 并拉起 `launchd` + `SpringBoard`（GOP CPU 呈现）；
-   - 如遇 UFS/VerifiedRoot 异常，默认已附带 `native-ufs-diagnostics=1` 打印完整寄存器与阶段快照；
-   - 跑通 `launchd` 后，可参考刚开源的 [`GuangYiDing/OPPO-Pad-Mini-macOS-Release`](https://github.com/GuangYiDing/OPPO-Pad-Mini-macOS-Release) 中的 `board/opd2515/package/` 逐步接入 Goodix GT9966 触控、DPU 直接扫频、Adreno 829 GPU 与 WCN7750 无线。
+## 下一步（按优先级）
+
+1. **提交并构建 DPU 遥测改动**
+   - 提交当前 4 个文件改动到设备仓库。
+   - 触发 `macos-build.yml`，设置 `link_dpu=true`，确认 `Opd2515DpuProbe.o` 编译通过。
+   - 检查新 kernel 的符号：`_opd2515_dpu_telemetry` 存在。
+   - 用新 kernel 打包 `opd-dpu=1` 和 `opd-dpu=2 opd-dpu-fps=120` 两个 RAM 镜像。
+   - 实机读取 SHLOG 的 `[opd dpu]` 行，确认 `probe`、`hw`、`vig`、`intf1`、`fps`、`pkt`、`err`。
+   - 不要仅凭 `opd-dpu=2` 成功启动就宣称 120 Hz 生效；以 `measured=120` 且 `fr` 增量合理为准。
+
+2. **补齐显示内容诊断**
+   - 在 `NativeLegacyDisplay.cpp` 的正常 CPU 复制路径增加轻量帧采样（或至少首 N 帧、锁屏/解锁时间窗口的 ring），记录 surface 尺寸、format、stride、采样颜色/Alpha、黑像素比例。
+   - 检查 `native_legacy_frame_observed` 目前只覆盖黑帧的问题；避免全屏扫描带来额外延迟。
+   - 目标是区分“IOSurface 本身就是透明/全黑”与“GOP 复制/扫描出丢失”。
+
+3. **处理壁纸/负一屏**
+   - 在诊断结果出来前，不要 speculative 修改 display fallback 或启用 GPU submission。
+   - 若确认壁纸由独立 layer/PosterBoard 表面未合成，评估多 layer 支持或等待 GPU 合成路径。
+   - 若确认 surface 内容缺失，检查 CoreAnimation/PosterBoard 渲染路径、`CA_DISABLE_ASYNCHRONOUS=1` 影响和各向同性。
+
+4. **GPU Gen8 固件与 bring-up**
+   - 通过只读 Android 分区或 OTA 提取 `gen80900_gmu.bin`、`gen80900_sqe.fw`、`gen80900_zap.mbn`，校验大小与 SHA-256。
+   - 从参考仓库移植只读 GPU 资源探测：寄存器、时钟、电源域、SMMU stream/context bank、GMU HFI。
+   - 先做只读 probe，再做受控 GPU smoke test；不要先接入 Metal 或 `gpu-owned-coherent`。
+   - 对比 GOP 60 Hz、DPU 120 Hz、未来 GPU 合成三条路径的帧计数和性能。
+
+5. **后台负载与 BackBoard**
+   - 继续用可重复的 RAM boot 测 `disable-jobs=com.apple.locationd` 或更窄策略，但不要再次无条件移除迁移 marker。
+   - 启动后保留当前 BackBoard abort 对应的 `.ips` 与 trace，再关联 Home Gesture 状态。
+
+## 常用本地位置
+
+- SHLOG 目录：`.tools/va47/shlog-*`（例如 `shlog-4a7f029e`、`shlog-554e43d2`、`shlog-4b74e650`）
+- Trace 工具：`.tools/va47/trace_services.py`、`trace_focus.py`、`trace_timeline.py`
+- 设备仓库诊断记录：`checks/goodix-apps-diagnosis-2745.md`
+- 移植记录：`refs/UniXNU-opd2515/porting.toml`
+- 参考 GPU/DPU 源码：`refs/OPPO-Pad-Mini-macOS-Release`（通过 `git show HEAD:<path>` 读取）
+- 设备仓库构建：`.github/workflows/macos-build.yml`
+- 打包脚本：`refs/UniXNU-opd2515/tools/pack-ipados27-bootimg.sh`
+
+## 已知限制
+
+- 目前未在 Windows 直接运行 macOS 内核构建；需要 GitHub Actions `macos-26` 或 WSL/macOS 环境。
+- 未在 Windows 运行 `usb_console.py`（缺 `termios`）。
+- 未验证 120 Hz 长稳、实际刷新率、GPU 提交、Metal、AGX 或 GPU-backed composition。
+- 本地 Android 备份不含 Adreno Gen8 三份固件；在拿到并校验固件前不能宣称 GPU bring-up 完成。
