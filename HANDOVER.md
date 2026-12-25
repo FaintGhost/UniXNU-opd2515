@@ -19,14 +19,19 @@
 
 - 设备仓库：`refs/UniXNU-opd2515`
 - 当前分支：`codex/opd2515-ls-refresh`
-- 当前 HEAD：`51215c9 opd2515: fix opt-in DPU source selection`
+- 当前 HEAD：`020fa64 opd2515: add DPU telemetry and refresh measurement`
 - Core 仓库：`refs/UniXNU`，工作树有本地未提交调试修改；CI 通过 `core_ref` 使用上游提交。
 - 参考实现：`refs/OPPO-Pad-Mini-macOS-Release`
-- 未提交的本轮修改：
-  - `package/Opd2515DpuTelemetry.h`（新增）
-  - `package/Opd2515DpuProbe.cpp`（增加 DPU 寄存器遥测和 INTF1 帧计数测量）
-  - `package/BootLog.c`（SHLOG 增加 `[opd dpu]` 行）
+- 最新 DPU 遥测构建：CI run `51747713342`（`macos-26`，8m23s，成功），kernel SHA-256 `86946fe4bb590e9e7472dc88bca1b816aab6ccabe76c7260e418204ff8757674`。
+- 最新 DPU 遥测改动包括：
+  - `package/Opd2515DpuTelemetry.h`
+  - `package/Opd2515DpuProbe.cpp`（寄存器遥测、packet 计数、INTF1 帧计数测量）
+  - `package/BootLog.c`（SHLOG `[opd dpu]` 行）
   - `scripts/build-opd2515-legacy-display-27.py`（把遥测头加入构建哈希）
+- 最新镜像：
+  - `out/boot-ipados27-dpu-telemetry-survey.img`，SHA-256 `39e2c1a9eb42c1f942942878a889a8ba0f28a40220fbbc2adb0e078ed18cb396`（`opd-dpu=1`）
+  - `out/boot-ipados27-dpu-telemetry-120.img`，SHA-256 `e6dea0fe59851d74582524b2dc212724bce5496023a68d1d518f87e257eae1bc`（`opd-dpu=2 opd-dpu-fps=120`）
+- 新 kernel 已确认包含 `_opd2515_dpu_telemetry`、`_opd2515_dpu_probe_init`、`_opd2515_dpu_set_fps` 及 `Opd2515Input`/Goodix 符号；`.tools/desktop/check_kernel.py` 通过。
 
 ## 已验证基线镜像
 
@@ -83,20 +88,19 @@
    - 现阶段不能把 Home Gesture 或过渡失败直接归因于它，但需要后续保留匹配 `.ips`。
 
 5. **DPU 验证**
-   - `opd-dpu=1` / `=2` 目前只确认“能启动并进入系统”，尚未取得实机寄存器输出和真实刷新率。
-   - 本轮新增 `opd2515_dpu_telemetry[]` 和 `[opd dpu]` SHLOG 行，尚未构建和实机验证。
+   - `opd-dpu=1` / `=2` 的旧镜像只确认“能启动并进入系统”，尚未取得实机寄存器输出和真实刷新率。
+   - `opd2515_dpu_telemetry[]` 和 `[opd dpu]` SHLOG 行已构建成功，等待用上面的新镜像实机验证。
    - 新增遥测包含：MDSS HW_REV、MDP_VER、INTF_SEL、CTL0 FLUSH、VIG0/1 地址与 stride、INTF1 frame count、DSI CTRL/STATUS/CMD_DMA、SMMU IDR0、requested/measured/current fps、frame delta、packets ok/failed、error stage。
    - `opd-dpu=2` 会在发完 9 包 DCS 后等待 30 ms + 200 ms 采样 INTF1 frame counter，用 `delta * 5` 估算 Hz。
 
 ## 下一步（按优先级）
 
-1. **提交并构建 DPU 遥测改动**
-   - 提交当前 4 个文件改动到设备仓库。
-   - 触发 `macos-build.yml`，设置 `link_dpu=true`，确认 `Opd2515DpuProbe.o` 编译通过。
-   - 检查新 kernel 的符号：`_opd2515_dpu_telemetry` 存在。
-   - 用新 kernel 打包 `opd-dpu=1` 和 `opd-dpu=2 opd-dpu-fps=120` 两个 RAM 镜像。
-   - 实机读取 SHLOG 的 `[opd dpu]` 行，确认 `probe`、`hw`、`vig`、`intf1`、`fps`、`pkt`、`err`。
-   - 不要仅凭 `opd-dpu=2` 成功启动就宣称 120 Hz 生效；以 `measured=120` 且 `fr` 增量合理为准。
+1. **实机验证 DPU 遥测镜像（已构建）**
+   - 先用 `out/boot-ipados27-dpu-telemetry-survey.img` 启动两次身份检查后 RAM boot。
+   - 再读 SHLOG 的 `[opd dpu]` 行，确认 `probe`、`hw`、`mdp`、`sel`、`ctl0`、`vig`、`intf1`、`dsi`、`smmu`。
+   - 用 `out/boot-ipados27-dpu-telemetry-120.img` 测试刷新切换，重点看 `fps=120/<measured>/<current>`、`fr=<delta>+<count>`、`pkt=<ok>/<failed>`、`err=<stage>`。
+   - 只有 `measured` 接近 120 且 `fr` 增量合理，才可宣称 120 Hz 生效。
+   - 不要在未验证前把这两个镜像替换稳定 no-DPU 基线。
 
 2. **补齐显示内容诊断**
    - 在 `NativeLegacyDisplay.cpp` 的正常 CPU 复制路径增加轻量帧采样（或至少首 N 帧、锁屏/解锁时间窗口的 ring），记录 surface 尺寸、format、stride、采样颜色/Alpha、黑像素比例。
